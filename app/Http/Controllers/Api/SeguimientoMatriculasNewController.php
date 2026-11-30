@@ -256,10 +256,19 @@ class SeguimientoMatriculasNewController extends Controller
 
     /**
      * Cursos y estado de un alumno, cruzando Moodle con sw_cursos_new.
+     *
+     * Con detalle_total = false (por defecto) solo devuelve los cursos en los
+     * que está matriculado, conservando el contrato usado por Seguimiento de
+     * Matrículas (estado, nota, último acceso, etc.).
+     *
+     * Con detalle_total = true agrega también los cursos habilitados en los que
+     * NO está matriculado, marcados con matriculado = false.
      */
     public function obtenerEstadoCursosAlumnoNew(Request $request): JsonResponse
     {
         try {
+            $detalleTotal = $request->boolean('detalle_total', false);
+
             $cursosMoodle = DB::connection('mysql_grupoihb')->select(
                 'CALL SP_OBTENER_CURSOS_POR_USUARIO(?, ?)',
                 [$request->dni, date('Y')]
@@ -275,33 +284,115 @@ class SeguimientoMatriculasNewController extends Controller
                 ->get()
                 ->keyBy('SW_CURS_AV_COD');
 
+            $clientes = DB::table('sw_clientes')->pluck('abreviatura', 'cod_legacy');
+
+            // Fechas de inscripción (inicio/fin) por curso desde Moodle.
+            $inscripciones = DB::connection('mysql_grupoihb')
+                ->table('mdl_user_enrolments as ue')
+                ->join('mdl_enrol as e', 'e.id', '=', 'ue.enrolid')
+                ->join('mdl_user as u', 'u.id', '=', 'ue.userid')
+                ->where(function ($query) use ($request) {
+                    $query->where('u.username', $request->dni)
+                        ->orWhere('u.idnumber', $request->dni);
+                })
+                ->where('ue.status', 0)
+                ->where('e.status', 0)
+                ->select('e.courseid', 'ue.timestart', 'ue.timeend')
+                ->get()
+                ->keyBy('courseid');
+
+            $formatearFecha = function ($timestamp) {
+                $timestamp = (int) $timestamp;
+
+                return $timestamp > 0
+                    ? Carbon::createFromTimestamp($timestamp, 'America/Lima')->format('Y-m-d H:i:s')
+                    : null;
+            };
+
             $resultado = [];
+            $inscritosIds = [];
 
             foreach ($cursosMoodle as $cursoMoodle) {
-                $cursoLocal = $cursosLocal[$cursoMoodle->course_id] ?? null;
+                $courseId = (int) $cursoMoodle->course_id;
+                $cursoLocal = $cursosLocal[$courseId] ?? null;
 
                 if ($cursoLocal !== null && (int) $cursoLocal->habilitado !== 1) {
                     continue;
                 }
 
+                $inscritosIds[] = $courseId;
+
+                $tipoCurso = $cursoLocal !== null
+                    ? ($planes[$cursoLocal->SW_CURS_PLAN_CAPAC_COD] ?? null)
+                    : null;
+                $esPca = str_contains(strtoupper((string) $tipoCurso), 'PCA');
+
+                $inscripcion = $inscripciones->get($courseId);
+
                 $resultado[] = [
                     'codigo' => $cursoLocal->SW_CURS_COD ?? null,
                     'descripcion' => $cursoLocal->SW_CURS_DESCRIPCION ?? null,
-                    'tipo_curso' => $cursoLocal !== null
-                        ? ($planes[$cursoLocal->SW_CURS_PLAN_CAPAC_COD] ?? null)
+                    'tipo_curso' => $tipoCurso,
+                    'cliente' => $esPca && $cursoLocal !== null
+                        ? ($clientes[$cursoLocal->SW_CURS_CLIENTE_COD] ?? null)
                         : null,
                     'nombre_curso' => $cursoMoodle->course_name,
                     'fecha_creacion_curso' => $cursoMoodle->course_created_date,
                     'fecha_creacion_matricula' => $cursoMoodle->enrolment_start_date,
+                    'fecha_inicio_inscripcion' => $formatearFecha($inscripcion->timestart ?? 0),
+                    'fecha_fin_inscripcion' => $formatearFecha($inscripcion->timeend ?? 0),
                     'fecha_ultimo_acceso' => $cursoMoodle->last_access_date ?? null,
                     'nota_final' => $cursoMoodle->final_grade ?? null,
                     'estado' => $cursoMoodle->estado,
                     'sin_info_extra' => $cursoLocal === null,
+                    'matriculado' => true,
                 ];
+            }
+
+            // Cursos habilitados en los que NO está matriculado.
+            if ($detalleTotal) {
+                $cursosDisponibles = DB::table('sw_cursos_new')
+                    ->where('habilitado', 1)
+                    ->whereNotNull('SW_CURS_AV_COD')
+                    ->get();
+
+                foreach ($cursosDisponibles as $curso) {
+                    $avCod = (int) $curso->SW_CURS_AV_COD;
+
+                    if (in_array($avCod, $inscritosIds, true)) {
+                        continue;
+                    }
+
+                    $planNombre = $curso->SW_CURS_PLAN_CAPAC_COD !== null
+                        ? ($planes[$curso->SW_CURS_PLAN_CAPAC_COD] ?? null)
+                        : null;
+                    $esPca = str_contains(strtoupper((string) $planNombre), 'PCA');
+
+                    $resultado[] = [
+                        'codigo' => $curso->SW_CURS_COD ?? null,
+                        'descripcion' => $curso->SW_CURS_DESCRIPCION ?? null,
+                        'tipo_curso' => $planNombre,
+                        'cliente' => $esPca
+                            ? ($clientes[$curso->SW_CURS_CLIENTE_COD] ?? null)
+                            : null,
+                        'nombre_curso' => $curso->SW_CURS_NOMBRE ?? null,
+                        'fecha_creacion_curso' => $curso->fecha_creacion ?? null,
+                        'fecha_creacion_matricula' => null,
+                        'fecha_inicio_inscripcion' => null,
+                        'fecha_fin_inscripcion' => null,
+                        'fecha_ultimo_acceso' => null,
+                        'nota_final' => null,
+                        'estado' => null,
+                        'sin_info_extra' => false,
+                        'matriculado' => false,
+                    ];
+                }
             }
 
             $totales = [
                 'Total' => count($resultado),
+                'matriculados' => count(array_filter($resultado, fn($c) => $c['matriculado'] === true)),
+                'no_matriculados' => count(array_filter($resultado, fn($c) => $c['matriculado'] === false)),
                 'aprobado' => count(array_filter($resultado, fn($c) => $c['estado'] === 'Aprobado')),
                 'desaprobado' => count(array_filter($resultado, fn($c) => $c['estado'] === 'Desaprobado')),
                 'en_curso' => count(array_filter($resultado, fn($c) => $c['estado'] === 'En curso')),
