@@ -261,6 +261,7 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/cursos/aplazar-curso-new', [NewCapacController::class, 'aplazarCurso']);
         Route::post('/cursos/actualizar-fechas-programacion', [NewCapacController::class, 'actualizarFechasProgramacion']);
         Route::post('/capacitacion/save-matricula-new', [NewCapacController::class, 'saveMatriculaNew']);
+        Route::post('/capacitacion/matricular-persona-curso', [NewCapacController::class, 'matricularPersonaCurso']);
         Route::get('/obtener-tipos-curso', [CapacitacionController::class, 'obtenerTiposDeCurso']);
         Route::get('/obtener-tipos-curso-new', [PlanesCapacitacionNewController::class, 'obtenerTiposDeCursoNew']);
         Route::post('/capacitacion/procesar-examen-word', [CapacitacionController::class, 'procesarExamenWord']);

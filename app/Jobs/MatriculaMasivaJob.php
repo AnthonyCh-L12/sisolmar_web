@@ -8,6 +8,7 @@ use App\Models\Personal;
 use App\Models\Cursos;
 use App\Models\CursoNew;
 use App\Models\CursoProgramacion;
+use App\Services\MoodleMatriculaService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -566,139 +567,27 @@ class MatriculaMasivaJob implements ShouldQueue
 
     private function resolverUsuarioMoodle(Personal $personal, string $dni): int
     {
-        $moodleUser = DB::connection('mysql_grupoihb')->table('mdl_user')
-            ->where('username', $dni)
-            ->orWhere('idnumber', $dni)
-            ->first();
-
-        if ($moodleUser) {
-            return $moodleUser->id;
-        }
-
-        $firstname = trim(($personal->NOMB_1 ?? '') . ' ' . ($personal->NOMB_2 ?? ''));
-        $lastname  = trim(($personal->APEL_1 ?? '') . ' ' . ($personal->APEL_2 ?? ''));
-        $email     = !empty(trim($personal->PERS_EMAIL ?? '')) && filter_var(trim($personal->PERS_EMAIL), FILTER_VALIDATE_EMAIL)
-            ? trim($personal->PERS_EMAIL)
-            : "{$dni}@sisolmar.com";
-
-        $res = DB::connection('mysql_grupoihb')->select(
-            "SELECT F_USER_crear(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS user_id",
-            [$dni, 'Gpo$olSEE_1@', $firstname, $lastname, $email, '', '', '', '', '']
-        );
-
-        return $res[0]->user_id;
+        return $this->moodleMatricula()->resolverUsuarioMoodle($personal, $dni);
     }
 
-    /**
-     * Resuelve el curso de Moodle al que pertenece un curso de capacitación.
-     *
-     * `codigo_moodle` es el id real del curso en `mdl_course` y debe buscarse
-     * por `id`. Buscarlo además por `idnumber` con una comparación numérica
-     * provocaba colisiones: por ejemplo, el id 148 también coincidía con el
-     * idnumber '0148' de otro curso y la matrícula terminaba en el curso
-     * equivocado. Para cursos antiguos sin `codigo_moodle` se usa el
-     * `codigo_curso` comparando `idnumber` como texto exacto.
-     */
     private function resolverCursoMoodle(Cursos $curso): ?object
     {
-        $conn = DB::connection('mysql_grupoihb');
-
-        if (!empty($curso->codigo_moodle)) {
-            return $conn->table('mdl_course')
-                ->where('id', (int) $curso->codigo_moodle)
-                ->first(['id', 'idnumber', 'category']);
-        }
-
-        $ref = trim((string) $curso->codigo_curso);
-
-        if ($ref === '') {
-            return null;
-        }
-
-        return $conn->table('mdl_course')
-            ->whereRaw('CAST(idnumber AS CHAR) = ?', [$ref])
-            ->first(['id', 'idnumber', 'category']);
+        return $this->moodleMatricula()->resolverCursoMoodle($curso);
     }
 
     private function matricularEnMoodle(int $moodleUserId, Cursos $curso, CursoProgramacion $prog): void
     {
-        $courseMoodle = $this->resolverCursoMoodle($curso);
-
-        if (!$courseMoodle) {
-            Log::error('MatriculaMasivaJob: no se encontró el curso en Moodle, no se matriculó.', [
-                'curso_id'       => $curso->codigo,
-                'codigo_moodle'  => $curso->codigo_moodle,
-                'codigo_curso'   => $curso->codigo_curso,
-                'moodle_user_id' => $moodleUserId,
-            ]);
-
-            return;
-        }
-
-        $moodleCourseIdNumber = trim((string) $courseMoodle->idnumber);
-
-        if ($moodleCourseIdNumber === '') {
-            Log::error('MatriculaMasivaJob: el curso de Moodle no tiene idnumber, no se matriculó.', [
-                'moodle_course_id' => $courseMoodle->id,
-                'curso_id'         => $curso->codigo,
-                'moodle_user_id'   => $moodleUserId,
-            ]);
-
-            return;
-        }
-
-        $this->garantizarContextoMoodle($courseMoodle);
-
-        $fInic = Carbon::parse($prog->fecha_inicio)->format('Y-m-d H:i:s');
-        $fFin  = Carbon::parse($prog->fecha_final)->format('Y-m-d H:i:s');
-
-        $res = DB::connection('mysql_grupoihb')->select(
-            "SELECT F_Matricular_R(?, ?, ?, ?, ?) AS result",
-            [$moodleUserId, $moodleCourseIdNumber, $fInic, $fFin, 5]
-        );
-
-        $resultado = (int) ($res[0]->result ?? 0);
-
-        if ($resultado <= 0) {
-            Log::error('MatriculaMasivaJob: Moodle no confirmó la matrícula.', [
-                'moodle_user_id'   => $moodleUserId,
-                'moodle_course_id' => $courseMoodle->id,
-                'idnumber'         => $moodleCourseIdNumber,
-                'resultado'        => $resultado,
-            ]);
-        }
+        $this->moodleMatricula()->matricularEnMoodle($moodleUserId, $curso, $prog);
     }
 
     private function garantizarContextoMoodle(object $courseMoodle): void
     {
-        $context = DB::connection('mysql_grupoihb')->table('mdl_context')
-            ->where('contextlevel', 50)
-            ->where('instanceid', $courseMoodle->id)
-            ->first();
+        $this->moodleMatricula()->garantizarContextoMoodle($courseMoodle);
+    }
 
-        if ($context) return;
-
-        $categoryContext = DB::connection('mysql_grupoihb')->table('mdl_context')
-            ->where('contextlevel', 40)
-            ->where('instanceid', $courseMoodle->category)
-            ->first();
-
-        $contextId = DB::connection('mysql_grupoihb')->table('mdl_context')->insertGetId([
-            'contextlevel' => 50,
-            'instanceid'   => $courseMoodle->id,
-            'path'         => '',
-            'depth'        => 0,
-            'locked'       => 0,
-        ]);
-
-        $path  = ($categoryContext ? $categoryContext->path : '/1') . '/' . $contextId;
-        $depth = ($categoryContext ? $categoryContext->depth : 1) + 1;
-
-        DB::connection('mysql_grupoihb')->table('mdl_context')
-            ->where('id', $contextId)
-            ->update(['path' => $path, 'depth' => $depth]);
-
-        Log::info("MatriculaMasivaJob: contexto Moodle generado para curso ID: {$courseMoodle->id}");
+    private function moodleMatricula(): MoodleMatriculaService
+    {
+        return app(MoodleMatriculaService::class);
     }
 
     private function asignarResponsableEnMoodle(Cursos $curso, CursoProgramacion $prog): void

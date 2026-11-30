@@ -9,6 +9,7 @@ use App\Models\CursoNew;
 use App\Models\CursoProgramacion;
 use App\Models\Personal;
 use App\Services\MoodleCursoService;
+use App\Services\MoodleMatriculaService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -1601,6 +1602,59 @@ class NewCapacController extends Controller
             'message' => 'La matriculacion fue enviada a procesamiento.',
             'job_id' => $curso->CODIGO . '_' . $codigoProgramacion,
         ]);
+    }
+
+    /**
+     * Matrícula síncrona de una persona en un solo curso.
+     *
+     * Pensada para el modal "Lista de personal" de Consulta de Matrículas: el
+     * frontend llama a este endpoint una vez por cada curso seleccionado, sin
+     * job/worker/queue.
+     */
+    public function matricularPersonaCurso(Request $request): JsonResponse
+    {
+        try {
+            $request->validate([
+                'codPersonal' => 'required|string|max:20',
+                'cursoId' => 'required|integer|min:1',
+            ]);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Errores de validación.',
+                'errors' => $e->errors(),
+            ], 422);
+        }
+
+        $usuarioId = auth()->id();
+
+        if (is_null($usuarioId)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Usuario no autenticado.',
+            ], 401);
+        }
+
+        try {
+            $resultado = app(MoodleMatriculaService::class)->matricularPersonaEnCurso(
+                (string) $request->input('codPersonal'),
+                (int) $request->input('cursoId'),
+                (int) $usuarioId
+            );
+
+            return response()->json($resultado, $resultado['success'] ? 200 : 422);
+        } catch (\Exception $e) {
+            Log::error('Error en matricularPersonaCurso', [
+                'error' => $e->getMessage(),
+                'line' => $e->getLine(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'estado' => 'error',
+                'message' => 'Error al matricular al personal en el curso.',
+            ], 500);
+        }
     }
 
     public function desmatricularUsuarioNew(Request $request): JsonResponse

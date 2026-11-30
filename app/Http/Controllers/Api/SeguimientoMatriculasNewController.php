@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Helpers\TipoTrabajadorHelper;
 use App\Http\Controllers\Controller;
+use App\Models\CursoProgramacion;
 use Carbon\Carbon;
 use App\Mail\MemoMail;
 use App\Mail\RecordatorioCursosPendientesMail;
@@ -286,6 +287,41 @@ class SeguimientoMatriculasNewController extends Controller
 
             $clientes = DB::table('sw_clientes')->pluck('abreviatura', 'cod_legacy');
 
+            // Programaciones vigentes para saber qué cursos se pueden matricular.
+            $programacionesVigentes = CursoProgramacion::query()
+                ->habilitados()
+                ->vigentes()
+                ->get()
+                ->groupBy('cod_curso')
+                ->map(fn($rows) => $rows->sortByDesc('codigo')->first());
+
+            $infoMatricula = function ($cursoLocal, bool $matriculado) use ($programacionesVigentes): array {
+                $localId = $cursoLocal ? (int) $cursoLocal->CODIGO : 0;
+                $tieneAv = $cursoLocal && (int) $cursoLocal->SW_CURS_AV_COD > 0;
+                $prog = $localId > 0 ? $programacionesVigentes->get($localId) : null;
+
+                if ($matriculado) {
+                    $motivo = 'ya_matriculado';
+                } elseif (!$cursoLocal) {
+                    $motivo = 'sin_info_extra';
+                } elseif (!$tieneAv) {
+                    $motivo = 'sin_aula_virtual';
+                } elseif (!$prog) {
+                    $motivo = 'sin_programacion';
+                } else {
+                    $motivo = null;
+                }
+
+                return [
+                    'local_id' => $localId > 0 ? $localId : null,
+                    'programacion_id' => $prog
+                        ? (string) ($prog->codigo_programacion ?: $prog->codigo)
+                        : null,
+                    'puede_matricular' => !$matriculado && $motivo === null,
+                    'motivo_no_matriculable' => $motivo,
+                ];
+            };
+
             // Fechas de inscripción (inicio/fin) por curso desde Moodle.
             $inscripciones = DB::connection('mysql_grupoihb')
                 ->table('mdl_user_enrolments as ue')
@@ -346,6 +382,7 @@ class SeguimientoMatriculasNewController extends Controller
                     'estado' => $cursoMoodle->estado,
                     'sin_info_extra' => $cursoLocal === null,
                     'matriculado' => true,
+                    ...$infoMatricula($cursoLocal, true),
                 ];
             }
 
@@ -385,6 +422,7 @@ class SeguimientoMatriculasNewController extends Controller
                         'estado' => null,
                         'sin_info_extra' => false,
                         'matriculado' => false,
+                        ...$infoMatricula($curso, false),
                     ];
                 }
             }

@@ -954,8 +954,16 @@
                         <i class="ti ti-book text-primary text-sm"></i>
                         Cursos del colaborador
                     </h4>
-                    <span class="text-[10px] text-default-400 font-medium"
-                        x-text="cursosFiltrados.length + ' de ' + cursos.length + ' curso(s)'"></span>
+                    <div class="flex items-center gap-3">
+                        <button type="button" @click="toggleTodos()" x-show="cursosCargado && cursosDisponibles.length > 0"
+                            :disabled="matriculando"
+                            class="px-2.5 py-1.5 rounded-lg border border-primary/20 bg-primary/5 text-primary text-[10px] font-semibold hover:bg-primary/10 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+                            <i class="ti ti-checks mr-0.5"></i>
+                            <span x-text="todosSeleccionados ? 'Desmarcar disponibles' : 'Seleccionar disponibles'"></span>
+                        </button>
+                        <span class="text-[10px] text-default-400 font-medium"
+                            x-text="cursosFiltrados.length + ' de ' + cursos.length + ' curso(s)'"></span>
+                    </div>
                 </div>
 
                 <div x-show="cursosCargado" class="flex flex-wrap items-center gap-2 pb-2 border-b border-default-100">
@@ -1017,6 +1025,7 @@
                     <table class="w-full text-sm">
                         <thead class="bg-default-50 sticky top-0 z-10">
                             <tr class="border-b border-default-200 text-[10px] font-semibold text-default-500 uppercase tracking-widest">
+                                <th class="text-center py-2.5 px-2 w-10">Sel.</th>
                                 <th class="text-left py-2.5 px-3 w-10">#</th>
                                 <th class="text-left py-2.5 px-3 w-24">Código</th>
                                 <th class="text-left py-2.5 px-3">Nombre del curso</th>
@@ -1029,7 +1038,15 @@
                         </thead>
                         <tbody class="divide-y divide-default-100">
                             <template x-for="(c, index) in cursosFiltrados" :key="index">
-                                <tr class="hover:bg-default-50 transition-colors">
+                                <tr class="hover:bg-default-50 transition-colors" :class="seleccionados.includes(c.local_id) ? 'bg-primary/5' : ''">
+                                    <td class="py-2.5 px-2 text-center">
+                                        <input type="checkbox" x-show="c.puede_matricular"
+                                            :checked="seleccionados.includes(c.local_id)"
+                                            @change="toggleCurso(c.local_id, $event.target.checked)"
+                                            :disabled="matriculando"
+                                            class="w-4 h-4 rounded border-default-300 text-primary focus:ring-primary cursor-pointer disabled:cursor-not-allowed">
+                                        <span x-show="!c.puede_matricular" class="text-[10px] text-default-300">—</span>
+                                    </td>
                                     <td class="py-2.5 px-3 text-default-400 text-xs font-mono" x-text="index + 1"></td>
                                     <td class="py-2.5 px-3">
                                         <p class="font-medium text-default-800 text-xs" x-text="c.codigo || '—'"></p>
@@ -1063,6 +1080,10 @@
                                             <i class="ti ti-user-off text-[8px]"></i>
                                             No matriculado
                                         </span>
+                                        <template x-if="c.matriculado === false && !c.puede_matricular">
+                                            <span class="block mt-1 text-[9px] text-default-400"
+                                                x-text="motivoLabel(c.motivo_no_matriculable)"></span>
+                                        </template>
                                     </td>
                                     <td class="py-2.5 px-3 text-center">
                                         <span class="text-xs text-default-600" x-text="formatearFecha(c.fecha_inicio_inscripcion)"></span>
@@ -1080,9 +1101,19 @@
 
         <!-- Footer -->
         <div class="flex justify-end items-center gap-2 py-4 px-6 border-t border-default-100 bg-white shrink-0">
-            <button type="button" @click="cerrar()"
-                class="px-4 h-9 inline-flex justify-center items-center rounded-lg font-semibold bg-default-100 text-default-600 hover:bg-default-200 transition-all text-xs cursor-pointer">
+            <div class="mr-auto flex items-center gap-2" x-show="matriculando" x-cloak>
+                <i class="ti ti-loader animate-spin text-sm text-primary"></i>
+                <span class="text-xs text-default-500 font-medium"
+                    x-text="'Matriculando ' + progreso + ' de ' + totalSeleccion + ' curso(s)...'"></span>
+            </div>
+            <button type="button" @click="cerrar()" :disabled="matriculando"
+                class="px-4 h-9 inline-flex justify-center items-center rounded-lg font-semibold bg-default-100 text-default-600 hover:bg-default-200 transition-all text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
                 Cerrar
+            </button>
+            <button type="button" @click="matricularSeleccionados()" :disabled="matriculando || seleccionados.length === 0"
+                class="px-4 h-9 inline-flex justify-center items-center gap-1.5 rounded-lg font-semibold bg-primary text-white hover:bg-primary/90 transition-all text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+                <i class="ti ti-user-plus text-sm"></i>
+                <span x-text="'Matricular en ' + seleccionados.length + ' curso(s)'"></span>
             </button>
         </div>
     </div>
@@ -1135,12 +1166,17 @@
         return {
             open: false,
             personal: {},
+            codPersonal: '',
             cursos: [],
             totales: {},
             cursosCargado: false,
             filtroMatriculado: 'todos',
             filtroTipoCurso: '',
             busquedaCurso: '',
+            seleccionados: [],
+            matriculando: false,
+            progreso: 0,
+            totalSeleccion: 0,
 
             getIniciales() {
                 if (!this.personal.nombre_completo) return '?';
@@ -1155,6 +1191,15 @@
                 return [...new Set(this.cursos
                     .map(c => c.tipo_curso || (c.sin_info_extra ? 'Sin info. extra' : null))
                     .filter(Boolean))].sort();
+            },
+
+            get cursosDisponibles() {
+                return this.cursos.filter(c => c.puede_matricular === true && c.local_id);
+            },
+
+            get todosSeleccionados() {
+                const disponibles = this.cursosDisponibles;
+                return disponibles.length > 0 && disponibles.every(c => this.seleccionados.includes(c.local_id));
             },
 
             get cursosFiltrados() {
@@ -1189,34 +1234,201 @@
                 });
             },
 
+            motivoLabel(motivo) {
+                const labels = {
+                    ya_matriculado: 'Ya matriculado',
+                    sin_info_extra: 'Sin información local',
+                    sin_aula_virtual: 'Sin aula virtual',
+                    sin_programacion: 'Sin programación vigente',
+                };
+                return labels[motivo] || 'No disponible para matrícula';
+            },
+
+            toggleCurso(localId, checked) {
+                if (!localId || this.matriculando) return;
+                if (checked) {
+                    if (!this.seleccionados.includes(localId)) this.seleccionados.push(localId);
+                } else {
+                    this.seleccionados = this.seleccionados.filter(id => id !== localId);
+                }
+            },
+
+            toggleTodos() {
+                if (this.matriculando) return;
+                if (this.todosSeleccionados) {
+                    this.seleccionados = [];
+                } else {
+                    this.seleccionados = this.cursosDisponibles.map(c => c.local_id);
+                }
+            },
+
+            cargarCursos() {
+                this.cursosCargado = false;
+                const dni = this.personal.dni || '';
+
+                return fetch(`${VITE_URL_APP}/api/obtener-cursos-alumno-new?dni=${encodeURIComponent(dni)}&detalle_total=true`)
+                    .then(r => r.json())
+                    .then(res => {
+                        if (res.success) {
+                            this.cursos = res.Cursos || [];
+                            this.totales = res.Totales || {};
+                        } else {
+                            this.cursos = [];
+                            this.totales = {};
+                        }
+                    })
+                    .catch(() => {
+                        this.cursos = [];
+                        this.totales = {};
+                    })
+                    .finally(() => {
+                        this.cursosCargado = true;
+                    });
+            },
+
+            async matricularSeleccionados() {
+                if (this.matriculando || !this.seleccionados.length) return;
+
+                const cursos = this.seleccionados
+                    .map(id => this.cursos.find(c => c.local_id === id))
+                    .filter(Boolean);
+
+                if (!this.codPersonal || !cursos.length) {
+                    await Swal.fire({
+                        icon: 'warning',
+                        title: 'No se puede matricular',
+                        text: 'Falta el código de personal o los cursos seleccionados.',
+                        confirmButtonColor: '#6366f1',
+                    });
+                    return;
+                }
+
+                const lista = document.createElement('div');
+                lista.className = 'text-left text-xs max-h-48 overflow-y-auto';
+                cursos.forEach(c => {
+                    const p = document.createElement('p');
+                    p.textContent = '• ' + (c.nombre_curso || c.descripcion || c.codigo || '—');
+                    lista.appendChild(p);
+                });
+
+                const confirm = await Swal.fire({
+                    icon: 'question',
+                    title: `¿Matricular en ${cursos.length} curso(s)?`,
+                    html: lista,
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, matricular',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#6366f1',
+                });
+
+                if (!confirm.isConfirmed) return;
+
+                const nombreDe = c => c.nombre_curso || c.descripcion || c.codigo || '—';
+                const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+                const matriculados = [];
+                const yaMatriculados = [];
+                const errores = [];
+
+                this.matriculando = true;
+                this.progreso = 0;
+                this.totalSeleccion = cursos.length;
+
+                for (let i = 0; i < cursos.length; i++) {
+                    const c = cursos[i];
+                    this.progreso = i + 1;
+
+                    try {
+                        const res = await fetch(`${VITE_URL_APP}/api/capacitacion/matricular-persona-curso`, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'X-CSRF-TOKEN': token,
+                            },
+                            body: JSON.stringify({
+                                codPersonal: this.codPersonal,
+                                cursoId: c.local_id,
+                            }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+
+                        if (res.ok && data.success) {
+                            const actual = this.cursos.find(x => x.local_id === c.local_id);
+                            if (actual) {
+                                actual.matriculado = true;
+                                actual.puede_matricular = false;
+                                actual.motivo_no_matriculable = 'ya_matriculado';
+                            }
+                            if (data.estado === 'ya_matriculado') yaMatriculados.push(nombreDe(c));
+                            else matriculados.push(nombreDe(c));
+                        } else {
+                            errores.push({ nombre: nombreDe(c), mensaje: data.message || 'No se pudo matricular' });
+                        }
+                    } catch (e) {
+                        errores.push({ nombre: nombreDe(c), mensaje: 'Error de comunicación con el servidor' });
+                    }
+                }
+
+                this.matriculando = false;
+                this.seleccionados = [];
+                await this.cargarCursos();
+
+                const resumen = document.createElement('div');
+                resumen.className = 'text-left text-xs space-y-1';
+                const addLine = (label, value) => {
+                    const p = document.createElement('p');
+                    const strong = document.createElement('strong');
+                    strong.textContent = label + ': ';
+                    p.appendChild(strong);
+                    p.appendChild(document.createTextNode(value));
+                    resumen.appendChild(p);
+                };
+
+                addLine('Matriculados', String(matriculados.length));
+                addLine('Ya estaban matriculados', String(yaMatriculados.length));
+                addLine('Con errores', String(errores.length));
+
+                if (errores.length) {
+                    const ul = document.createElement('ul');
+                    ul.className = 'list-disc pl-5 mt-2 max-h-32 overflow-y-auto text-default-500';
+                    errores.forEach(e => {
+                        const li = document.createElement('li');
+                        li.textContent = `${e.nombre}: ${e.mensaje}`;
+                        ul.appendChild(li);
+                    });
+                    resumen.appendChild(ul);
+                }
+
+                await Swal.fire({
+                    icon: errores.length ? 'warning' : 'success',
+                    title: 'Matrícula finalizada',
+                    html: resumen,
+                    confirmButtonColor: '#6366f1',
+                });
+            },
+
             mostrar(data) {
                 this.personal = data || {};
+                this.codPersonal = String(this.personal.codigo || '').padStart(5, '0');
                 this.cursos = [];
                 this.totales = {};
                 this.cursosCargado = false;
                 this.filtroMatriculado = 'todos';
                 this.filtroTipoCurso = '';
                 this.busquedaCurso = '';
+                this.seleccionados = [];
+                this.matriculando = false;
+                this.progreso = 0;
+                this.totalSeleccion = 0;
                 this.open = true;
 
-                const dni = this.personal.dni || '';
-                fetch(`${VITE_URL_APP}/api/obtener-cursos-alumno-new?dni=${encodeURIComponent(dni)}&detalle_total=true`)
-                    .then(r => r.json())
-                    .then(res => {
-                        if (res.success) {
-                            this.cursos = res.Cursos || [];
-                            this.totales = res.Totales || {};
-                        }
-                        this.cursosCargado = true;
-                    })
-                    .catch(() => {
-                        this.cursos = [];
-                        this.totales = {};
-                        this.cursosCargado = true;
-                    });
+                this.cargarCursos();
             },
 
             cerrar() {
+                if (this.matriculando) return;
                 this.open = false;
             },
         };
