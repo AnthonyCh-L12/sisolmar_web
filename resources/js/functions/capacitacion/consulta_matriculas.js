@@ -2651,5 +2651,271 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    function abrirModalPersonalConsulta(data) {
+        const modalEl = document.getElementById("modal-usuario-consulta");
+        const alpineComponent = modalEl?._x_dataStack?.[0];
+        if (alpineComponent?.mostrar) {
+            alpineComponent.mostrar(data);
+        }
+    }
+
+    function initTablaPersonalConsulta() {
+        const table = new Tabulator("#tblPersonalConsulta", {
+            data: [],
+            layout: "fitColumns",
+            placeholder: "No se encontraron empleados",
+            pagination: "local",
+            paginationSize: 15,
+            paginationSizeSelector: [15, 25, 50],
+            paginationCounter: "rows",
+            locale: "es-es",
+            langs: { "es-es": esLocale },
+
+            rowFormatter(row) {
+                setRowHoverEffect(row, "rgba(59,130,246,.04)", "#3b82f6");
+            },
+
+            columns: [
+                {
+                    title: "DNI",
+                    field: "dni",
+                    width: 110,
+                    hozAlign: "center",
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span style="font-family:monospace; font-size:12px; font-weight:700; color:#374151; letter-spacing:.03em;">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Nombre Completo",
+                    field: "nombre_completo",
+                    minWidth: 250,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span style="font-size:13px; font-weight:600; color:#111827;">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Cargo",
+                    field: "cargo",
+                    minWidth: 200,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span class="text-xs text-gray-700">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Tipo de trabajador",
+                    field: "tipo_trabajador",
+                    width: 150,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span class="text-xs text-gray-600">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Sucursal",
+                    field: "sucursal",
+                    width: 140,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span class="text-xs text-blue-600/80">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Cliente",
+                    field: "cliente",
+                    minWidth: 180,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span class="text-xs text-green-700">${cell.getValue() || "SIN CLIENTE"}</span>`;
+                    },
+                },
+                {
+                    title: "Acción",
+                    headerSort: false,
+                    width: 100,
+                    hozAlign: "center",
+                    formatter() {
+                        return `
+                        <button class="px-2 py-1 rounded bg-primary/10 text-primary hover:bg-primary hover:text-white transition-colors text-xs font-medium">
+                            <i class="ti ti-eye"></i> Ver
+                        </button>
+                    `;
+                    },
+                },
+            ],
+
+            rowClick(e, row) {
+                abrirModalPersonalConsulta(row.getData());
+            },
+        });
+
+        window.tabulatorPersonalConsulta = table;
+
+        const aplicarFiltros = () => {
+            const sucursal =
+                document.getElementById("filtroSucursalConsultaPersonal")
+                    ?.value || "";
+            const tipo =
+                document.getElementById("filtroTipoConsultaPersonal")?.value ||
+                "";
+            const cargo =
+                document.getElementById("filtroCargoConsultaPersonal")?.value ||
+                "";
+            const cliente =
+                document.getElementById("filtroClienteConsultaPersonal")
+                    ?.value || "";
+            const term = (
+                document.getElementById("txtBuscarConsultaPersonal")?.value ||
+                ""
+            )
+                .trim()
+                .toLowerCase();
+
+            if (!sucursal && !tipo && !cargo && !cliente && !term) {
+                table.clearFilter();
+                return;
+            }
+
+            table.setFilter((data) => {
+                if (sucursal && (data.sucursal || "") !== sucursal)
+                    return false;
+                if (tipo && (data.tipo_trabajador || "") !== tipo) return false;
+                if (cargo && (data.cargo || "") !== cargo) return false;
+                if (cliente) {
+                    const valor = (data.cliente || "").trim() || "Sin cliente";
+                    if (valor.toLowerCase() !== cliente.toLowerCase())
+                        return false;
+                }
+                if (term) {
+                    const nombre = (data.nombre_completo || "").toLowerCase();
+                    const dni = String(data.dni || "").toLowerCase();
+                    const codigo = String(data.codigo || "").toLowerCase();
+                    if (
+                        !nombre.includes(term) &&
+                        !dni.includes(term) &&
+                        !codigo.includes(term)
+                    )
+                        return false;
+                }
+                return true;
+            });
+        };
+
+        [
+            "filtroSucursalConsultaPersonal",
+            "filtroTipoConsultaPersonal",
+            "filtroCargoConsultaPersonal",
+            "filtroClienteConsultaPersonal",
+        ].forEach((id) => {
+            document
+                .getElementById(id)
+                ?.addEventListener("change", aplicarFiltros);
+        });
+
+        const buscarEl = document.getElementById("txtBuscarConsultaPersonal");
+        const btnLimpiarBusqueda = document.getElementById(
+            "btnLimpiarBusquedaConsultaPersonal",
+        );
+        if (buscarEl) {
+            let debounceTimer;
+            buscarEl.addEventListener("input", function () {
+                btnLimpiarBusqueda?.classList.toggle(
+                    "hidden",
+                    !this.value,
+                );
+                clearTimeout(debounceTimer);
+                debounceTimer = setTimeout(aplicarFiltros, 250);
+            });
+        }
+        btnLimpiarBusqueda?.addEventListener("click", () => {
+            if (!buscarEl) return;
+            buscarEl.value = "";
+            btnLimpiarBusqueda.classList.add("hidden");
+            aplicarFiltros();
+            buscarEl.focus();
+        });
+
+        document
+            .getElementById("btnLimpiarFiltrosConsultaPersonal")
+            ?.addEventListener("click", () => {
+                [
+                    "filtroSucursalConsultaPersonal",
+                    "filtroTipoConsultaPersonal",
+                    "filtroCargoConsultaPersonal",
+                    "filtroClienteConsultaPersonal",
+                ].forEach((id) => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = "";
+                });
+                if (buscarEl) buscarEl.value = "";
+                btnLimpiarBusqueda?.classList.add("hidden");
+                table.clearFilter();
+            });
+    }
+
+    function cargarPersonalConsulta() {
+        axios
+            .get(`${VITE_URL_APP}/api/obtener-personal`)
+            .then((res) => {
+                if (!res.data.success || !window.tabulatorPersonalConsulta)
+                    return;
+
+                const personal = res.data.personal || [];
+                const table = window.tabulatorPersonalConsulta;
+                table.setData(personal);
+
+                const unique = (field) => [
+                    ...new Set(
+                        personal
+                            .map((d) => (d[field] || "").trim())
+                            .filter(Boolean),
+                    ),
+                ].sort();
+
+                fillSelect(
+                    "filtroSucursalConsultaPersonal",
+                    unique("sucursal"),
+                    "Todas las sucursales",
+                );
+                fillSelect(
+                    "filtroTipoConsultaPersonal",
+                    unique("tipo_trabajador"),
+                    "Todos los tipos",
+                );
+                fillSelect(
+                    "filtroCargoConsultaPersonal",
+                    unique("cargo"),
+                    "Todos los cargos",
+                );
+                fillSelect(
+                    "filtroClienteConsultaPersonal",
+                    unique("cliente"),
+                    "Todos los clientes",
+                );
+
+                const selCliente = document.getElementById(
+                    "filtroClienteConsultaPersonal",
+                );
+                if (
+                    selCliente &&
+                    ![...selCliente.options].some(
+                        (o) => o.value === "Sin cliente",
+                    )
+                ) {
+                    const opt = document.createElement("option");
+                    opt.value = "Sin cliente";
+                    opt.textContent = "Sin cliente";
+                    selCliente.appendChild(opt);
+                }
+            })
+            .catch((err) =>
+                console.error("Error al cargar personal:", err),
+            );
+    }
+
     initTableCursos();
+    initTablaPersonalConsulta();
+    cargarPersonalConsulta();
 });

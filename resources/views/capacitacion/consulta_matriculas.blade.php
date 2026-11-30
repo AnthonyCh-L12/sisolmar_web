@@ -417,7 +417,7 @@
 @include('layouts.shared/page-title', ['subtitle' => 'Capacitación', 'title' => 'Gestión de matrículas'])
 
 @section('content')
-<div class="px-6 py-6">
+<div class="px-6 py-6" x-data="{ tabActivo: 'cursos' }">
     {{-- Header --}}
     <div
         class="relative overflow-hidden rounded-2xl border border-default-200/60 bg-gradient-to-br from-white via-default-50/50 to-primary/5 shadow-sm mb-6">
@@ -479,13 +479,37 @@
         </div>
     </div>
 
-    <!-- Cursos registrados -->
     <div class="rounded-2xl border border-default-200/60 bg-white shadow-sm p-6">
-        <div class="flex items-center justify-between mb-4">
-            <h2 class="text-base font-bold text-default-900">Listado de cursos disponibles</h2>
+        <!-- Tab Navigation -->
+        <div class="flex flex-wrap items-center gap-1 mb-4">
+            <button type="button"
+                @click="tabActivo = 'cursos'; setTimeout(() => { if (window.tabulatorCursos) window.tabulatorCursos.redraw(true) }, 100)"
+                :class="tabActivo === 'cursos'
+                ? 'inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold whitespace-nowrap text-primary bg-primary/10 rounded-xl transition-all'
+                : 'inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium whitespace-nowrap text-default-500 hover:text-default-700 hover:bg-default-100 rounded-xl transition-all'">
+                <i class="ti ti-book text-sm"></i>
+                Cursos registrados
+            </button>
+            <button type="button"
+                @click="tabActivo = 'personal'; setTimeout(() => { if (window.tabulatorPersonalConsulta) window.tabulatorPersonalConsulta.redraw(true) }, 100)"
+                :class="tabActivo === 'personal'
+                ? 'inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-semibold whitespace-nowrap text-primary bg-primary/10 rounded-xl transition-all'
+                : 'inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium whitespace-nowrap text-default-500 hover:text-default-700 hover:bg-default-100 rounded-xl transition-all'">
+                <i class="ti ti-users text-sm"></i>
+                Lista de personal
+            </button>
         </div>
 
-        {{-- Filtros de cursos --}}
+        <!-- Tab 1: Cursos registrados -->
+        <div x-show="tabActivo === 'cursos'" x-transition:enter="transition ease-out duration-200"
+            x-transition:enter-start="opacity-0 translate-y-2" x-transition:enter-end="opacity-100 translate-y-0"
+            x-transition:leave="transition ease-in duration-150"
+            x-transition:leave-start="opacity-100 translate-y-0" x-transition:leave-end="opacity-0 -translate-y-2">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-base font-bold text-default-900">Listado de cursos disponibles</h2>
+            </div>
+
+            {{-- Filtros de cursos --}}
         <div class="flex flex-col gap-3 bg-white rounded-xl p-4 border border-default-200/60 shadow-sm mb-4">
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3">
                 <div class="flex flex-col gap-1.5">
@@ -546,7 +570,100 @@
             </div>
         </div>
 
-        <div id="tblCursos" class="w-full"></div>
+            <div id="tblCursos" class="w-full"></div>
+        </div>
+
+        <!-- Tab 2: Lista de personal -->
+        <div x-show="tabActivo === 'personal'" class="min-h-[400px]"
+            x-transition:enter="transition ease-out duration-200" x-transition:enter-start="opacity-0 translate-y-2"
+            x-transition:enter-end="opacity-100 translate-y-0" x-transition:leave="transition ease-in duration-150"
+            x-transition:leave-start="opacity-100 translate-y-0" x-transition:leave-end="opacity-0 -translate-y-2">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-base font-bold text-default-900">Lista de personal</h2>
+            </div>
+
+            {{-- Filtros de personal --}}
+            <div class="flex flex-col gap-3 bg-white rounded-xl p-4 border border-default-200/60 shadow-sm mb-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div class="flex flex-col gap-1.5">
+                        <label class="text-xs font-medium text-default-700">Sucursal</label>
+                        <div class="relative">
+                            <i class="ti ti-building-store absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-default-400 pointer-events-none"></i>
+                            <select id="filtroSucursalConsultaPersonal"
+                                style="background-image: none !important;"
+                                class="w-full pl-8 pr-8 py-1.5 h-9 text-sm border border-default-200 rounded-lg !bg-white !text-default-700 !appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
+                                <option value="">Todas las sucursales</option>
+                            </select>
+                            <i class="ti ti-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-default-400 pointer-events-none"></i>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col gap-1.5">
+                        <label class="text-xs font-medium text-default-700">Tipo de trabajador</label>
+                        <div class="relative">
+                            <i class="ti ti-briefcase absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-default-400 pointer-events-none"></i>
+                            <select id="filtroTipoConsultaPersonal"
+                                style="background-image: none !important;"
+                                class="w-full pl-8 pr-8 py-1.5 h-9 text-sm border border-default-200 rounded-lg !bg-white !text-default-700 !appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
+                                <option value="">Todos los tipos</option>
+                            </select>
+                            <i class="ti ti-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-default-400 pointer-events-none"></i>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col gap-1.5">
+                        <label class="text-xs font-medium text-default-700">Cargo</label>
+                        <div class="relative">
+                            <i class="ti ti-tag absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-default-400 pointer-events-none"></i>
+                            <select id="filtroCargoConsultaPersonal"
+                                style="background-image: none !important;"
+                                class="w-full pl-8 pr-8 py-1.5 h-9 text-sm border border-default-200 rounded-lg !bg-white !text-default-700 !appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
+                                <option value="">Todos los cargos</option>
+                            </select>
+                            <i class="ti ti-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-default-400 pointer-events-none"></i>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col gap-1.5">
+                        <label class="text-xs font-medium text-default-700">Cliente</label>
+                        <div class="relative">
+                            <i class="ti ti-building absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-default-400 pointer-events-none"></i>
+                            <select id="filtroClienteConsultaPersonal"
+                                style="background-image: none !important;"
+                                class="w-full pl-8 pr-8 py-1.5 h-9 text-sm border border-default-200 rounded-lg !bg-white !text-default-700 !appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
+                                <option value="">Todos los clientes</option>
+                                <option value="Sin cliente">Sin cliente</option>
+                            </select>
+                            <i class="ti ti-chevron-down absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-default-400 pointer-events-none"></i>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                    <label class="text-xs font-medium text-default-700">Buscar personal</label>
+                    <div class="relative">
+                        <i class="ti ti-search absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-default-400 pointer-events-none"></i>
+                        <input type="text" id="txtBuscarConsultaPersonal"
+                            placeholder="Buscar por nombre, código o DNI..."
+                            class="w-full h-9 pl-8 pr-8 text-sm border border-default-200 rounded-lg bg-white text-default-700 placeholder:text-default-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
+                        <button type="button" id="btnLimpiarBusquedaConsultaPersonal"
+                            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-default-400 hover:text-default-700 transition cursor-pointer hidden">
+                            <i class="ti ti-x text-sm"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex gap-2">
+                    <button id="btnLimpiarFiltrosConsultaPersonal" type="button"
+                        class="h-9 px-5 inline-flex items-center justify-center gap-1.5 bg-default-100 text-default-700 text-xs font-semibold rounded-lg shadow-sm hover:bg-default-200 transition cursor-pointer">
+                        <i class="ti ti-filter-off text-sm"></i>
+                        Limpiar filtros
+                    </button>
+                </div>
+            </div>
+
+            <div id="tblPersonalConsulta" class="w-full min-h-[400px]"></div>
+        </div>
     </div>
 </div>
 
@@ -720,6 +837,257 @@
 @include('capacitacion.partials.modal_participantes_moodle')
 @include('capacitacion.partials.modal_personal_no_matriculado')
 
+<!-- Modal de cursos por persona -->
+<div id="modal-usuario-consulta" x-data="modalUsuarioConsulta()" x-show="open" x-cloak
+    class="fixed inset-0 z-[100] flex items-center justify-center p-4"
+    x-transition:enter="transition ease-out duration-300" x-transition:enter-start="opacity-0"
+    x-transition:enter-end="opacity-100" x-transition:leave="transition ease-in duration-200"
+    x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0" style="background: rgba(36,39,70,0.45);">
+
+    <div class="flex flex-col shadow-2xl shadow-primary/10 rounded-2xl overflow-hidden w-full max-w-7xl border border-default-200 bg-white transition-all duration-300 max-h-[90vh]"
+        x-transition:enter="transition ease-out duration-300"
+        x-transition:enter-start="opacity-0 scale-95 translate-y-4"
+        x-transition:enter-end="opacity-100 scale-100 translate-y-0"
+        x-transition:leave="transition ease-in duration-200"
+        x-transition:leave-start="opacity-100 scale-100 translate-y-0"
+        x-transition:leave-end="opacity-0 scale-95 translate-y-4">
+
+        <!-- Header con perfil -->
+        <div class="flex justify-between items-start py-5 px-6 border-b border-default-100 shrink-0">
+            <div class="flex items-start gap-4 flex-1 min-w-0">
+                <div class="w-12 h-12 rounded-xl bg-primary text-white flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
+                    <span x-text="getIniciales()"></span>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <h3 class="text-[15px] font-semibold text-default-900 leading-tight truncate"
+                        x-text="personal.nombre_completo">Cargando...</h3>
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5">
+                        <p class="text-[10px] font-bold text-default-500 uppercase tracking-widest"
+                            x-text="'DNI: ' + (personal.dni || '—')"></p>
+                        <template x-if="personal.email">
+                            <div class="flex items-center gap-x-2">
+                                <span class="text-default-300">|</span>
+                                <p class="text-[10px] font-bold text-default-400 uppercase tracking-widest truncate"
+                                    x-text="personal.email"></p>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </div>
+            <button type="button" @click="cerrar()"
+                class="flex-shrink-0 w-7 h-7 inline-flex items-center justify-center rounded-lg text-default-400 hover:text-default-700 hover:bg-default-100 focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors cursor-pointer">
+                <i class="ti ti-x text-base"></i>
+            </button>
+        </div>
+
+        <!-- Info Personal + Stats Resumen -->
+        <div class="px-6 pt-4 pb-2 shrink-0">
+            <div class="flex flex-col xl:flex-row xl:items-start gap-4">
+                <div class="flex-1 grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-default-50 border border-default-200/60">
+                        <div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                            <i class="ti ti-building-store text-sm text-primary"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <p class="text-[9px] text-default-400 uppercase tracking-wider font-bold">Sucursal</p>
+                            <p class="text-xs font-semibold text-default-700 truncate"
+                                x-text="personal.sucursal || 'No registrada'"></p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-default-50 border border-default-200/60">
+                        <div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                            <i class="ti ti-tag text-sm text-primary"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <p class="text-[9px] text-default-400 uppercase tracking-wider font-bold">Cargo</p>
+                            <p class="text-xs font-semibold text-default-700 truncate"
+                                x-text="personal.cargo || 'No registrado'"></p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-default-50 border border-default-200/60">
+                        <div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                            <i class="ti ti-briefcase text-sm text-primary"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <p class="text-[9px] text-default-400 uppercase tracking-wider font-bold">Tipo de trabajador</p>
+                            <p class="text-xs font-semibold text-default-700 truncate"
+                                x-text="personal.tipo_trabajador || 'No registrado'"></p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-default-50 border border-default-200/60">
+                        <div class="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
+                            <i class="ti ti-building text-sm text-primary"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <p class="text-[9px] text-default-400 uppercase tracking-wider font-bold">Cliente</p>
+                            <p class="text-xs font-semibold text-default-700 truncate"
+                                x-text="personal.cliente || 'Sin cliente'"></p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="w-px h-16 bg-default-200 self-center hidden xl:block"></div>
+
+                <div class="flex items-center gap-3">
+                    <div class="text-center px-2">
+                        <p class="text-lg font-bold text-primary" x-text="totales.Total ?? 0">0</p>
+                        <p class="text-[8px] text-default-400 uppercase tracking-wider font-bold">Total</p>
+                    </div>
+                    <div class="w-px h-10 bg-default-200"></div>
+                    <div class="text-center px-2">
+                        <p class="text-lg font-bold text-green-500" x-text="totales.matriculados ?? 0">0</p>
+                        <p class="text-[8px] text-default-400 uppercase tracking-wider font-bold">Matriculados</p>
+                    </div>
+                    <div class="text-center px-2">
+                        <p class="text-lg font-bold text-amber-500" x-text="totales.no_matriculados ?? 0">0</p>
+                        <p class="text-[8px] text-default-400 uppercase tracking-wider font-bold">No matriculados</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Cursos del alumno -->
+        <div class="flex flex-col flex-1 min-h-0">
+            <div class="shrink-0 px-6 pt-4 pb-2">
+                <div class="flex items-center justify-between mb-3">
+                    <h4 class="text-xs font-bold text-default-600 uppercase tracking-wider flex items-center gap-2">
+                        <i class="ti ti-book text-primary text-sm"></i>
+                        Cursos del colaborador
+                    </h4>
+                    <span class="text-[10px] text-default-400 font-medium"
+                        x-text="cursosFiltrados.length + ' de ' + cursos.length + ' curso(s)'"></span>
+                </div>
+
+                <div x-show="cursosCargado" class="flex flex-wrap items-center gap-2 pb-2 border-b border-default-100">
+                    <div class="flex items-center gap-1">
+                        <button type="button" @click="filtroMatriculado = 'todos'"
+                            :class="filtroMatriculado === 'todos'
+                                ? 'px-3 py-1.5 rounded-lg bg-primary text-white text-[10px] font-semibold transition-all'
+                                : 'px-3 py-1.5 rounded-lg bg-default-100 text-default-500 text-[10px] font-semibold hover:bg-default-200 transition-all'">
+                            Todos
+                        </button>
+                        <button type="button" @click="filtroMatriculado = 'matriculados'"
+                            :class="filtroMatriculado === 'matriculados'
+                                ? 'px-3 py-1.5 rounded-lg bg-green-500 text-white text-[10px] font-semibold transition-all'
+                                : 'px-3 py-1.5 rounded-lg bg-green-50 text-green-600 text-[10px] font-semibold hover:bg-green-100 transition-all'">
+                            <i class="ti ti-circle-check mr-0.5"></i> Matriculados
+                        </button>
+                        <button type="button" @click="filtroMatriculado = 'no-matriculados'"
+                            :class="filtroMatriculado === 'no-matriculados'
+                                ? 'px-3 py-1.5 rounded-lg bg-amber-500 text-white text-[10px] font-semibold transition-all'
+                                : 'px-3 py-1.5 rounded-lg bg-amber-50 text-amber-600 text-[10px] font-semibold hover:bg-amber-100 transition-all'">
+                            <i class="ti ti-user-off mr-0.5"></i> No matriculados
+                        </button>
+                    </div>
+                    <div class="flex-1"></div>
+                    <select x-model="filtroTipoCurso"
+                        class="w-40 py-1.5 text-xs border border-default-200 rounded-lg !bg-white !text-default-700 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
+                        <option value="">Todos los tipos</option>
+                        <template x-for="t in tiposCurso" :key="t">
+                            <option x-text="t" :value="t"></option>
+                        </template>
+                    </select>
+                    <div class="relative">
+                        <i class="ti ti-search absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-default-400 pointer-events-none"></i>
+                        <input x-model="busquedaCurso" placeholder="Buscar curso..."
+                            class="w-56 pl-7 pr-3 py-1.5 text-xs border border-default-200 rounded-lg !bg-white !text-default-700 placeholder:text-default-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex-1 overflow-y-auto custom-scrollbar px-6 pb-4">
+                <div x-show="!cursosCargado" class="flex flex-col items-center justify-center py-10 text-default-400">
+                    <i class="ti ti-loader animate-spin text-2xl mb-2"></i>
+                    <p class="text-sm">Cargando cursos...</p>
+                </div>
+
+                <div x-show="cursosCargado && cursos.length === 0"
+                    class="flex flex-col items-center justify-center py-10 text-default-400">
+                    <i class="ti ti-book-off text-3xl opacity-30 mb-2"></i>
+                    <p class="text-sm">No se encontraron cursos para este colaborador</p>
+                </div>
+
+                <div x-show="cursosCargado && cursosFiltrados.length === 0 && cursos.length > 0"
+                    class="flex flex-col items-center justify-center py-10 text-default-400">
+                    <i class="ti ti-filter-off text-3xl opacity-30 mb-2"></i>
+                    <p class="text-sm">Ningún curso coincide con los filtros</p>
+                </div>
+
+                <div x-show="cursosCargado && cursosFiltrados.length > 0" class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead class="bg-default-50 sticky top-0 z-10">
+                            <tr class="border-b border-default-200 text-[10px] font-semibold text-default-500 uppercase tracking-widest">
+                                <th class="text-left py-2.5 px-3 w-10">#</th>
+                                <th class="text-left py-2.5 px-3 w-24">Código</th>
+                                <th class="text-left py-2.5 px-3">Nombre del curso</th>
+                                <th class="text-center py-2.5 px-3">Tipo de curso</th>
+                                <th class="text-center py-2.5 px-3">Cliente</th>
+                                <th class="text-center py-2.5 px-3 w-32">Matrícula</th>
+                                <th class="text-center py-2.5 px-3 w-36">Inicio inscripción</th>
+                                <th class="text-center py-2.5 px-3 w-36">Fin inscripción</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-default-100">
+                            <template x-for="(c, index) in cursosFiltrados" :key="index">
+                                <tr class="hover:bg-default-50 transition-colors">
+                                    <td class="py-2.5 px-3 text-default-400 text-xs font-mono" x-text="index + 1"></td>
+                                    <td class="py-2.5 px-3">
+                                        <p class="font-medium text-default-800 text-xs" x-text="c.codigo || '—'"></p>
+                                    </td>
+                                    <td class="py-2.5 px-3">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <p class="font-medium text-default-800 text-xs"
+                                                x-text="c.nombre_curso || c.descripcion || '—'"></p>
+                                            <template x-if="c.sin_info_extra">
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-semibold bg-default-100 text-default-500 border border-default-200">
+                                                    <i class="ti ti-info-circle text-[8px]"></i>
+                                                    Sin info. extra
+                                                </span>
+                                            </template>
+                                        </div>
+                                    </td>
+                                    <td class="py-2.5 px-3 text-center">
+                                        <p class="font-medium text-default-800 text-xs" x-text="c.tipo_curso || '—'"></p>
+                                    </td>
+                                    <td class="py-2.5 px-3 text-center">
+                                        <p class="text-xs text-default-600" x-text="c.cliente || '—'"></p>
+                                    </td>
+                                    <td class="py-2.5 px-3 text-center">
+                                        <span x-show="c.matriculado === true"
+                                            class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[9px] font-semibold bg-green-50 text-green-700 border border-green-200">
+                                            <i class="ti ti-circle-check text-[8px]"></i>
+                                            Matriculado
+                                        </span>
+                                        <span x-show="c.matriculado === false"
+                                            class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[9px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                            <i class="ti ti-user-off text-[8px]"></i>
+                                            No matriculado
+                                        </span>
+                                    </td>
+                                    <td class="py-2.5 px-3 text-center">
+                                        <span class="text-xs text-default-600" x-text="formatearFecha(c.fecha_inicio_inscripcion)"></span>
+                                    </td>
+                                    <td class="py-2.5 px-3 text-center">
+                                        <span class="text-xs text-default-600" x-text="formatearFecha(c.fecha_fin_inscripcion)"></span>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="flex justify-end items-center gap-2 py-4 px-6 border-t border-default-100 bg-white shrink-0">
+            <button type="button" @click="cerrar()"
+                class="px-4 h-9 inline-flex justify-center items-center rounded-lg font-semibold bg-default-100 text-default-600 hover:bg-default-200 transition-all text-xs cursor-pointer">
+                Cerrar
+            </button>
+        </div>
+    </div>
+</div>
+
 <script>
     window.modalListaMatriculados = function() {
         return {
@@ -762,6 +1130,97 @@
             },
         }
     }
+
+    window.modalUsuarioConsulta = function() {
+        return {
+            open: false,
+            personal: {},
+            cursos: [],
+            totales: {},
+            cursosCargado: false,
+            filtroMatriculado: 'todos',
+            filtroTipoCurso: '',
+            busquedaCurso: '',
+
+            getIniciales() {
+                if (!this.personal.nombre_completo) return '?';
+                const partes = this.personal.nombre_completo.trim().split(/\s+/).filter(Boolean);
+                if (partes.length >= 2) {
+                    return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+                }
+                return partes[0][0].toUpperCase();
+            },
+
+            get tiposCurso() {
+                return [...new Set(this.cursos
+                    .map(c => c.tipo_curso || (c.sin_info_extra ? 'Sin info. extra' : null))
+                    .filter(Boolean))].sort();
+            },
+
+            get cursosFiltrados() {
+                return this.cursos.filter(c => {
+                    if (this.filtroMatriculado === 'matriculados' && c.matriculado !== true) return false;
+                    if (this.filtroMatriculado === 'no-matriculados' && c.matriculado !== false) return false;
+
+                    if (this.filtroTipoCurso) {
+                        const tipo = c.tipo_curso || (c.sin_info_extra ? 'Sin info. extra' : '');
+                        if (tipo !== this.filtroTipoCurso) return false;
+                    }
+
+                    const q = this.busquedaCurso.toLowerCase().trim();
+                    if (q) {
+                        const nombre = (c.nombre_curso || c.descripcion || '').toLowerCase();
+                        const codigo = String(c.codigo || '').toLowerCase();
+                        if (!nombre.includes(q) && !codigo.includes(q)) return false;
+                    }
+
+                    return true;
+                });
+            },
+
+            formatearFecha(val) {
+                if (!val) return '—';
+                const d = new Date(String(val).replace(' ', 'T'));
+                if (Number.isNaN(d.getTime())) return '—';
+                return d.toLocaleDateString('es-PE', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric'
+                });
+            },
+
+            mostrar(data) {
+                this.personal = data || {};
+                this.cursos = [];
+                this.totales = {};
+                this.cursosCargado = false;
+                this.filtroMatriculado = 'todos';
+                this.filtroTipoCurso = '';
+                this.busquedaCurso = '';
+                this.open = true;
+
+                const dni = this.personal.dni || '';
+                fetch(`${VITE_URL_APP}/api/obtener-cursos-alumno-new?dni=${encodeURIComponent(dni)}&detalle_total=true`)
+                    .then(r => r.json())
+                    .then(res => {
+                        if (res.success) {
+                            this.cursos = res.Cursos || [];
+                            this.totales = res.Totales || {};
+                        }
+                        this.cursosCargado = true;
+                    })
+                    .catch(() => {
+                        this.cursos = [];
+                        this.totales = {};
+                        this.cursosCargado = true;
+                    });
+            },
+
+            cerrar() {
+                this.open = false;
+            },
+        };
+    };
 </script>
 @endsection
 @section('script')
