@@ -2653,9 +2653,26 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function abrirModalPersonalConsulta(data) {
         const modalEl = document.getElementById("modal-usuario-consulta");
-        const alpineComponent = modalEl?._x_dataStack?.[0];
+        if (!modalEl) return;
+
+        let alpineComponent = modalEl._x_dataStack?.[0];
+
+        // Fallback: si Alpine aún no expone el stack (o el componente se
+        // inicializó en otro scope), se obtiene vía Alpine.$data.
+        if (!alpineComponent?.mostrar && window.Alpine) {
+            try {
+                alpineComponent = window.Alpine.$data(modalEl);
+            } catch (e) {
+                alpineComponent = null;
+            }
+        }
+
         if (alpineComponent?.mostrar) {
             alpineComponent.mostrar(data);
+        } else {
+            console.warn(
+                "No se encontró el componente Alpine del modal de cursos por persona",
+            );
         }
     }
 
@@ -2676,16 +2693,6 @@ document.addEventListener("DOMContentLoaded", () => {
             },
 
             columns: [
-                {
-                    title: "DNI",
-                    field: "dni",
-                    width: 110,
-                    hozAlign: "center",
-                    headerSort: true,
-                    formatter(cell) {
-                        return `<span style="font-family:monospace; font-size:12px; font-weight:700; color:#374151; letter-spacing:.03em;">${cell.getValue() || "—"}</span>`;
-                    },
-                },
                 {
                     title: "Nombre Completo",
                     field: "nombre_completo",
@@ -2745,10 +2752,13 @@ document.addEventListener("DOMContentLoaded", () => {
                     },
                 },
             ],
+        });
 
-            rowClick(e, row) {
-                abrirModalPersonalConsulta(row.getData());
-            },
+        // En Tabulator v6 los callbacks de eventos NO se ejecutan cuando se
+        // pasan como opción del constructor (p. ej. `rowClick`). Hay que
+        // suscribirlos explícitamente con `table.on(...)`.
+        table.on("rowClick", (e, row) => {
+            abrirModalPersonalConsulta(row.getData());
         });
 
         window.tabulatorPersonalConsulta = table;
@@ -2766,14 +2776,8 @@ document.addEventListener("DOMContentLoaded", () => {
             const cliente =
                 document.getElementById("filtroClienteConsultaPersonal")
                     ?.value || "";
-            const term = (
-                document.getElementById("txtBuscarConsultaPersonal")?.value ||
-                ""
-            )
-                .trim()
-                .toLowerCase();
 
-            if (!sucursal && !tipo && !cargo && !cliente && !term) {
+            if (!sucursal && !tipo && !cargo && !cliente) {
                 table.clearFilter();
                 return;
             }
@@ -2786,17 +2790,6 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (cliente) {
                     const valor = (data.cliente || "").trim() || "Sin cliente";
                     if (valor.toLowerCase() !== cliente.toLowerCase())
-                        return false;
-                }
-                if (term) {
-                    const nombre = (data.nombre_completo || "").toLowerCase();
-                    const dni = String(data.dni || "").toLowerCase();
-                    const codigo = String(data.codigo || "").toLowerCase();
-                    if (
-                        !nombre.includes(term) &&
-                        !dni.includes(term) &&
-                        !codigo.includes(term)
-                    )
                         return false;
                 }
                 return true;
@@ -2814,29 +2807,6 @@ document.addEventListener("DOMContentLoaded", () => {
                 ?.addEventListener("change", aplicarFiltros);
         });
 
-        const buscarEl = document.getElementById("txtBuscarConsultaPersonal");
-        const btnLimpiarBusqueda = document.getElementById(
-            "btnLimpiarBusquedaConsultaPersonal",
-        );
-        if (buscarEl) {
-            let debounceTimer;
-            buscarEl.addEventListener("input", function () {
-                btnLimpiarBusqueda?.classList.toggle(
-                    "hidden",
-                    !this.value,
-                );
-                clearTimeout(debounceTimer);
-                debounceTimer = setTimeout(aplicarFiltros, 250);
-            });
-        }
-        btnLimpiarBusqueda?.addEventListener("click", () => {
-            if (!buscarEl) return;
-            buscarEl.value = "";
-            btnLimpiarBusqueda.classList.add("hidden");
-            aplicarFiltros();
-            buscarEl.focus();
-        });
-
         document
             .getElementById("btnLimpiarFiltrosConsultaPersonal")
             ?.addEventListener("click", () => {
@@ -2849,8 +2819,24 @@ document.addEventListener("DOMContentLoaded", () => {
                     const el = document.getElementById(id);
                     if (el) el.value = "";
                 });
-                if (buscarEl) buscarEl.value = "";
-                btnLimpiarBusqueda?.classList.add("hidden");
+
+                const searchEl = document.getElementById(
+                    "searchPersonalConsulta",
+                );
+                let searchComp = searchEl?._x_dataStack?.[0];
+                if (!searchComp && searchEl && window.Alpine) {
+                    try {
+                        searchComp = window.Alpine.$data(searchEl);
+                    } catch (e) {
+                        searchComp = null;
+                    }
+                }
+                if (searchComp) {
+                    searchComp.query = "";
+                    searchComp.results = [];
+                    searchComp.open = false;
+                }
+
                 table.clearFilter();
             });
     }

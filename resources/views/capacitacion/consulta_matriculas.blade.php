@@ -639,17 +639,60 @@
                     </div>
                 </div>
 
-                <div class="flex flex-col gap-1.5">
+                <div class="flex flex-col gap-1.5" x-data="searchPersonalConsulta()" id="searchPersonalConsulta">
                     <label class="text-xs font-medium text-default-700">Buscar personal</label>
-                    <div class="relative">
-                        <i class="ti ti-search absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-default-400 pointer-events-none"></i>
-                        <input type="text" id="txtBuscarConsultaPersonal"
+                    <div class="relative" @click.outside="open = false">
+                        <input type="text" id="txtBuscarConsultaPersonal" x-ref="inputBuscar" x-model="query"
+                            @input="search(); posicionarDropdown()" @focus="posicionarDropdown()"
+                            @keydown.enter.stop="seleccionarPrimerResultado()" @keydown.escape="open = false"
+                            autocomplete="off"
                             placeholder="Buscar por nombre, código o DNI..."
-                            class="w-full h-9 pl-8 pr-8 text-sm border border-default-200 rounded-lg bg-white text-default-700 placeholder:text-default-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
-                        <button type="button" id="btnLimpiarBusquedaConsultaPersonal"
-                            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-default-400 hover:text-default-700 transition cursor-pointer hidden">
+                            class="w-full h-9 px-3 pr-8 text-sm border border-default-200 rounded-lg bg-white text-default-700 placeholder:text-default-300 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/50">
+                        <button type="button" x-show="query" x-cloak @click="limpiarBusqueda()"
+                            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-default-400 hover:text-default-700 transition cursor-pointer">
                             <i class="ti ti-x text-sm"></i>
                         </button>
+
+                        <div x-ref="dropdown" x-show="open && results.length > 0" x-cloak
+                            x-transition:enter="transition ease-out duration-100"
+                            x-transition:enter-start="opacity-0 -translate-y-1"
+                            x-transition:enter-end="opacity-100 translate-y-0"
+                            class="fixed z-[999] bg-white border border-default-200 rounded-xl shadow-xl overflow-hidden">
+
+                            <div class="px-3 py-2 border-b border-default-100">
+                                <span class="text-[10px] font-semibold tracking-widest uppercase text-default-400">Resultados</span>
+                            </div>
+
+                            <div class="max-h-56 overflow-y-auto custom-scrollbar">
+                                <template x-for="(p, idx) in results" :key="idx">
+                                    <div @click="seleccionarPersonal(p)" class="flex items-center gap-3 px-3 py-2.5 cursor-pointer
+                                        hover:bg-primary/5 border-b border-default-100 last:border-b-0
+                                        transition-colors duration-100 group">
+
+                                        <div class="flex-1 min-w-0">
+                                            <p class="text-sm font-medium text-default-800 truncate"
+                                                x-text="p.nombre_completo"></p>
+                                            <p class="text-xs mt-0.5 flex flex-wrap items-center gap-x-2">
+                                                <span>
+                                                    <span class="text-default-400">DNI</span>
+                                                    <span class="ml-1 bg-default-100 text-default-600 rounded px-1 py-0.5 font-mono text-[11px]"
+                                                        x-text="p.dni || '—'"></span>
+                                                </span>
+                                                <span x-show="p.codigo">
+                                                    <span class="text-default-400">Cód.</span>
+                                                    <span class="ml-1 bg-default-100 text-default-600 rounded px-1 py-0.5 font-mono text-[11px]"
+                                                        x-text="p.codigo"></span>
+                                                </span>
+                                            </p>
+                                        </div>
+
+                                        <i class="ti ti-chevron-right text-xs text-default-300
+                                            group-hover:text-primary group-hover:translate-x-0.5
+                                            transition-all duration-150 shrink-0"></i>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -1430,6 +1473,80 @@
             cerrar() {
                 if (this.matriculando) return;
                 this.open = false;
+            },
+        };
+    };
+
+    window.searchPersonalConsulta = function() {
+        return {
+            open: false,
+            query: '',
+            results: [],
+
+            search() {
+                const q = this.query.toLowerCase().trim();
+                if (q.length < 2) {
+                    this.results = [];
+                    this.open = false;
+                    return;
+                }
+
+                const personalData = window.tabulatorPersonalConsulta?.getData() || [];
+                this.results = personalData.filter(p =>
+                    (p.nombre_completo || '').toLowerCase().includes(q) ||
+                    String(p.dni || '').toLowerCase().includes(q) ||
+                    String(p.codigo || '').toLowerCase().includes(q)
+                ).slice(0, 20);
+
+                this.open = this.results.length > 0;
+                if (this.open) this.posicionarDropdown();
+            },
+
+            seleccionarPrimerResultado() {
+                if (this.results.length > 0) {
+                    this.seleccionarPersonal(this.results[0]);
+                }
+            },
+
+            seleccionarPersonal(p) {
+                this.open = false;
+                this.query = '';
+                this.results = [];
+
+                const modalEl = document.getElementById('modal-usuario-consulta');
+                let alpineComponent = modalEl?._x_dataStack?.[0];
+
+                if (!alpineComponent?.mostrar && window.Alpine) {
+                    try {
+                        alpineComponent = window.Alpine.$data(modalEl);
+                    } catch (e) {
+                        alpineComponent = null;
+                    }
+                }
+
+                if (alpineComponent?.mostrar) {
+                    alpineComponent.mostrar(p);
+                }
+            },
+
+            limpiarBusqueda() {
+                this.query = '';
+                this.results = [];
+                this.open = false;
+                this.$refs.inputBuscar?.focus();
+            },
+
+            posicionarDropdown() {
+                this.$nextTick(() => {
+                    const input = this.$refs.inputBuscar;
+                    const dropdown = this.$refs.dropdown;
+                    if (!input || !dropdown) return;
+
+                    const rect = input.getBoundingClientRect();
+                    dropdown.style.top = (rect.bottom + window.scrollY + 4) + 'px';
+                    dropdown.style.left = (rect.left + window.scrollX) + 'px';
+                    dropdown.style.width = Math.max(rect.width, 280) + 'px';
+                });
             },
         };
     };
