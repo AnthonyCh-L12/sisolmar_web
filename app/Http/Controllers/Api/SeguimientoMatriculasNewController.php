@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Helpers\TipoTrabajadorHelper;
 use App\Http\Controllers\Controller;
+use App\Models\CursoNew;
+use App\Models\Personal;
 use Carbon\Carbon;
 use App\Mail\MemoMail;
 use App\Mail\RecordatorioCursosPendientesMail;
@@ -552,10 +554,22 @@ class SeguimientoMatriculasNewController extends Controller
                 DB::connection('sqlsrv')->select('EXEC SP_OBTENER_PERSONAL_BETA @VIGENTE = 1')
             )->keyBy(fn($p) => trim((string) ($p->NRO_DOC ?? '')));
 
+            $responsableDni = null;
+            $cursoLocal = CursoNew::where('SW_CURS_AV_COD', $courseId)
+                ->first(['CODIGO', 'SW_CURS_RESP_COD']);
+
+            if ($cursoLocal && (int) $cursoLocal->SW_CURS_RESP_COD > 0) {
+                $responsableDni = Personal::where(
+                    'CODI_PERS',
+                    str_pad((string) $cursoLocal->SW_CURS_RESP_COD, 5, '0', STR_PAD_LEFT)
+                )->value('NRO_DOCU_IDEN');
+                $responsableDni = trim((string) $responsableDni);
+            }
+
             $personales = collect(app(MoodleCursoService::class)->obtenerEstadoParticipantes($courseId))
                 ->filter(fn(array $p) => $local->has($p['dni']))
                 ->when(isset($estados[$statusId]), fn($c) => $c->where('estado', $estados[$statusId]))
-                ->map(function (array $p) use ($local) {
+                ->map(function (array $p) use ($local, $responsableDni) {
                     $l = $local->get($p['dni']);
 
                     return [
@@ -568,6 +582,7 @@ class SeguimientoMatriculasNewController extends Controller
                         'cargo'           => trim($l->CARGO ?? ''),
                         'sucursal'        => trim($l->SUCURSAL ?? ''),
                         'cliente'         => $l->CLIENTE ?? 'Sin cliente',
+                        'es_responsable'  => $responsableDni !== '' && $p['dni'] === $responsableDni,
                     ];
                 })
                 ->values();

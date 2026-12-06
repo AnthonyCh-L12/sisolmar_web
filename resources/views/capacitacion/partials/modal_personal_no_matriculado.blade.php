@@ -221,6 +221,7 @@
             seleccionados: [],
             esPCA: false,
             sucursalPreferida: '',
+            tipoTrabajadorPreferido: '',
             notificarCorreo: false,
             correoNotificacion: '',
 
@@ -245,6 +246,13 @@
                 this.seleccionados = [];
                 this.esPCA = String(data?.Tipo || '').toUpperCase().includes("PCA");
                 this.sucursalPreferida = data?.Sucursal || '';
+                // Arrastra el "Dirigido a" del curso al filtro de tipo de trabajador.
+                this.tipoTrabajadorPreferido = {
+                    '8': 'ADMINISTRATIVO 4',
+                    '9': 'ADMINISTRATIVO 5',
+                    '11': 'OPERATIVO 4',
+                    '12': 'OPERATIVO 5',
+                }[String(data?.Dirigido ?? '')] || '';
                 this.notificarCorreo = false;
                 this.correoNotificacion = '';
 

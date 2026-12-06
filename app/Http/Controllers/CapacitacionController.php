@@ -2226,9 +2226,7 @@ class CapacitacionController extends Controller
 
             return response()->json([
                 "success" => true,
-                "message" => $quiereMatricula
-                    ? "Programación creada correctamente."
-                    : "Programación creada correctamente (sin matrícula automática).",
+                "message" => "Programación creada correctamente.",
                 "job_id" => $jobId,
             ]);
         } catch (\Exception $e) {
