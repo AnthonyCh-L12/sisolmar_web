@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Mail\RecordatorioCursosPendientesMail;
+use App\Models\CursoNew;
+use App\Models\Personal;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -62,6 +64,30 @@ class MailController extends Controller
                     'success' => false,
                     'message' => 'No se encontró el curso solicitado.',
                 ], 404);
+            }
+
+            $dni = trim((string) $request->input('dni', ''));
+            $cursoLocal = CursoNew::where('SW_CURS_AV_COD', $course_id)
+                ->first(['CODIGO', 'SW_CURS_RESP_COD']);
+
+            if ($cursoLocal && (int) $cursoLocal->SW_CURS_RESP_COD > 0) {
+                $responsable = Personal::where(
+                    'CODI_PERS',
+                    str_pad((string) $cursoLocal->SW_CURS_RESP_COD, 5, '0', STR_PAD_LEFT)
+                )->first(['NRO_DOCU_IDEN', 'PERS_EMAIL']);
+
+                $responsableDni = trim((string) ($responsable->NRO_DOCU_IDEN ?? ''));
+                $responsableEmail = strtolower(trim((string) ($responsable->PERS_EMAIL ?? '')));
+
+                $mismoDni = $dni !== '' && $responsableDni !== '' && $dni === $responsableDni;
+                $mismoEmail = $responsableEmail !== '' && strtolower($email) === $responsableEmail;
+
+                if ($mismoDni || $mismoEmail) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'No se puede enviar recordatorios al responsable del curso.',
+                    ], 403);
+                }
             }
 
             $usuario = (object) [

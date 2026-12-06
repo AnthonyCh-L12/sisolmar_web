@@ -401,7 +401,8 @@ class MoodleCursoService
      *
      * Consulta el estado de las inscripciones directamente en Moodle
      * (mdl_user_enrolments con status 0 = activo) para el curso indicado,
-     * uniendo el rol de estudiante (5) en el contexto del curso (contextlevel 50).
+     * uniendo los roles docente (3 y 4) y estudiante (5) en el contexto del
+     * curso (contextlevel 50).
      *
      * @return array<int, array<string, mixed>>
      */
@@ -428,7 +429,7 @@ class MoodleCursoService
             ->join('mdl_role_assignments as ra', function ($join) use ($courseCtxId) {
                 $join->on('ra.userid', '=', 'ue.userid')
                     ->where('ra.contextid', $courseCtxId)
-                    ->where('ra.roleid', 5);
+                    ->whereIn('ra.roleid', [3, 4, 5]);
             })
             ->where('e.courseid', $courseId)
             ->where('ue.status', 0)
@@ -549,7 +550,7 @@ class MoodleCursoService
             ->join('mdl_role_assignments as ra', function ($join) use ($courseCtxId) {
                 $join->on('ra.userid', '=', 'ue.userid')
                     ->where('ra.contextid', $courseCtxId)
-                    ->where('ra.roleid', 5);
+                    ->whereIn('ra.roleid', [3, 4, 5]);
             })
             ->leftJoin('mdl_user_lastaccess as la', function ($join) use ($courseId) {
                 $join->on('la.userid', '=', 'u.id')
@@ -601,6 +602,9 @@ class MoodleCursoService
      * Devuelve el estado de cada participante activo del curso:
      * aprobado, desaprobado, en_curso o sin_acceder.
      *
+     * Incluye a los docentes (roles 3 y 4) además de los estudiantes (rol 5),
+     * de modo que el responsable del curso también se contabilice.
+     *
      * @return array<int, array{dni: string, estado: string}>
      */
     public function obtenerEstadoParticipantes(int $courseId): array
@@ -626,7 +630,7 @@ class MoodleCursoService
             ->join('mdl_role_assignments as ra', function ($join) use ($courseCtxId) {
                 $join->on('ra.userid', '=', 'ue.userid')
                     ->where('ra.contextid', $courseCtxId)
-                    ->where('ra.roleid', 5);
+                    ->whereIn('ra.roleid', [3, 4, 5]);
             })
             ->leftJoin('mdl_user_lastaccess as la', function ($join) use ($courseId) {
                 $join->on('la.userid', '=', 'u.id')

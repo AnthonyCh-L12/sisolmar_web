@@ -941,7 +941,30 @@ document.addEventListener("DOMContentLoaded", () => {
                             headerHozAlign: "center",
                             headerSort: false,
                             width: 165,
-                            formatter() {
+                            formatter(cell) {
+                                const esResponsable =
+                                    !!cell.getRow().getData().es_responsable;
+
+                                if (esResponsable) {
+                                    return `
+                                        <span style="
+                                            display:inline-flex;
+                                            align-items:center;
+                                            gap:6px;
+                                            padding:6px 12px;
+                                            border-radius:6px;
+                                            font-size:12px;
+                                            font-weight:600;
+                                            background:#eef2ff;
+                                            color:#4338ca;
+                                            border:1px solid #c7d2fe;
+                                        ">
+                                            <i class="ti ti-user-star" style="font-size:14px;"></i>
+                                            Responsable
+                                        </span>
+                                    `;
+                                }
+
                                 return `
                                     <button class="btn-desmatricular-participante" style="
                                         background: #fff;
@@ -970,6 +993,16 @@ document.addEventListener("DOMContentLoaded", () => {
                                 e.stopPropagation();
 
                                 const rowData = cell.getRow().getData();
+                                if (rowData.es_responsable) {
+                                    await Swal.fire({
+                                        icon: "info",
+                                        title: "Responsable del curso",
+                                        text: "El responsable del curso no puede ser desmatriculado.",
+                                        confirmButtonColor: "#6366f1",
+                                    });
+                                    return;
+                                }
+
                                 const nombre =
                                     rowData.nombre_completo ||
                                     "este participante";
@@ -1362,6 +1395,9 @@ document.addEventListener("DOMContentLoaded", () => {
                             ...p,
                             _matriculado: yaMatriculado,
                             _seleccionado: false,
+                            _esResponsable:
+                                String(p.codigo || p.dni || p.id) ===
+                                String(responsableCodigo),
                             _fecha_matricula: match
                                 ? match.fecha_matricula ||
                                   match.Fecha_Matricula ||
@@ -1502,6 +1538,9 @@ document.addEventListener("DOMContentLoaded", () => {
                                     formatter(cell) {
                                         const val = cell.getValue();
                                         const rowData = cell.getRow().getData();
+                                        if (rowData._esResponsable) {
+                                            return `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;background:#eef2ff;color:#4338ca;white-space:nowrap;"><i class="ti ti-user-star" style="font-size:12px;"></i>Responsable</span>`;
+                                        }
                                         if (!val || !rowData._matriculado)
                                             return '<span style="color:#cbd5e1;">—</span>';
                                         const colors = {
@@ -1532,6 +1571,15 @@ document.addEventListener("DOMContentLoaded", () => {
                                     },
                                     cellClick(e, cell) {
                                         const rowData = cell.getRow().getData();
+                                        if (rowData._esResponsable) {
+                                            Swal.fire({
+                                                icon: "info",
+                                                title: "Responsable del curso",
+                                                text: "El responsable del curso no puede ser desmatriculado.",
+                                                confirmButtonText: "Entendido",
+                                            });
+                                            return;
+                                        }
                                         if (!rowData._matriculado) return;
                                         if (rowData._estado === "FINALIZADO") {
                                             Swal.fire({
@@ -2445,6 +2493,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 refrescarOpcionesFiltros();
 
+                // Preselecciona la sucursal configurada del curso (si existe en la lista)
+                const sucursalPref = claveFiltro(
+                    alpineComponent?.sucursalPreferida || "",
+                );
+                const selSucursalPref = document.getElementById(
+                    "slcFiltroSucursalNoMatriculado",
+                );
+                if (
+                    sucursalPref &&
+                    selSucursalPref &&
+                    [...selSucursalPref.options].some(
+                        (o) => o.value === sucursalPref,
+                    )
+                ) {
+                    selSucursalPref.value = sucursalPref;
+                    aplicarFiltros();
+                }
+
+                // Preselecciona el tipo de trabajador configurado en el curso
+                // ("Dirigido a"), si existe en la lista de pendientes.
+                const tipoPref = claveFiltro(
+                    alpineComponent?.tipoTrabajadorPreferido || "",
+                );
+                const selTipoPref = document.getElementById(
+                    "slcFiltroTipoNoMatriculado",
+                );
+                const tipoPrefOption = tipoPref
+                    ? [...(selTipoPref?.options || [])].find((o) =>
+                          claveFiltro(o.text).includes(tipoPref),
+                      )
+                    : null;
+                if (tipoPrefOption) {
+                    selTipoPref.value = tipoPrefOption.value;
+                    aplicarFiltros();
+                }
                 [
                     "slcFiltroCargoNoMatriculado",
                     "slcFiltroTipoNoMatriculado",

@@ -95,18 +95,37 @@ class NewCapacController extends Controller
     public function obtenerCursosMatriculas(): JsonResponse
     {
         try {
-            $matriculas = DB::table('sw_matriculas as sm')
+            // Base: personal matriculado en la programación vigente.
+            $matriculasBase = DB::table('sw_matriculas as sm')
                 ->join('sw_cursos_programacion as sp', 'sp.codigo_programacion', '=', 'sm.cod_programacion')
                 ->where('sp.habilitado', 1)
                 ->where('sp.estado_periodo', 'VIGENTE')
-                ->select('sm.cod_curso', DB::raw('COUNT(DISTINCT sm.cod_personal) as total'))
-                ->groupBy('sm.cod_curso');
+                ->select('sm.cod_curso', 'sm.cod_personal');
+
+            // El responsable/profesor del curso también se contabiliza como
+            // matriculado, aunque normalmente no figure en sw_matriculas.
+            $responsables = DB::table('sw_cursos_new as c')
+                ->join('sw_cursos_programacion as sp', 'sp.cod_curso', '=', 'c.CODIGO')
+                ->where('sp.habilitado', 1)
+                ->where('sp.estado_periodo', 'VIGENTE')
+                ->whereNotNull('c.SW_CURS_RESP_COD')
+                ->where('c.SW_CURS_RESP_COD', '>', 0)
+                ->select(
+                    'c.CODIGO as cod_curso',
+                    DB::raw("RIGHT('00000' + CAST(c.SW_CURS_RESP_COD AS varchar(5)), 5) as cod_personal")
+                );
+
+            $matriculas = DB::query()
+                ->fromSub($matriculasBase->unionAll($responsables), 'mp')
+                ->select('mp.cod_curso', DB::raw('COUNT(DISTINCT mp.cod_personal) as total'))
+                ->groupBy('mp.cod_curso');
 
             $cursos = DB::table('sw_cursos_new as c')
                 ->leftJoin('sw_cursos_plan as p', 'p.codigo', '=', 'c.SW_CURS_PLAN_CAPAC_COD')
                 ->leftJoin('sw_cursos_sistema as s', 's.codigo', '=', 'c.SW_CURS_SIST_GESTION_COD')
                 ->leftJoin('sw_cursos_area as ar', 'ar.codigo', '=', 'c.SW_CURS_AREA_COD')
                 ->leftJoin('sw_clientes as cli', 'cli.cod_legacy', '=', 'c.SW_CURS_CLIENTE_COD')
+                ->leftJoin('si_solm.dbo.SISO_SUCURSAL as suc', 'suc.SUCU_CODIGO', '=', 'c.SW_CURS_SUCURSAL_COD')
                 ->leftJoin('si_solm.dbo.PERSONAL as pr', function ($join) {
                     $join->on(
                         'pr.CODI_PERS',
@@ -123,6 +142,8 @@ class NewCapacController extends Controller
                     'c.SW_CURS_DESCRIPCION',
                     'c.SW_CURS_AV_COD',
                     'c.SW_CURS_RESP_COD',
+                    'c.SW_CURS_DIRIGIDO_COD',
+                    'suc.SUCU_ABREVIATURA as sucursal_nombre',
                     'c.fecha_creacion',
                     DB::raw("CONVERT(varchar(19), c.fecha_creacion, 120) as fecha_creacion_iso"),
                     'p.nombre as plan_nombre',
@@ -171,6 +192,10 @@ class NewCapacController extends Controller
                             ? mb_strtoupper($responsable)
                             : 'Sin responsable',
                         'Descripcion' => $row->SW_CURS_DESCRIPCION ?: 'Sin descripcion',
+                        'Sucursal' => trim((string) ($row->sucursal_nombre ?? '')) ?: null,
+                        'Dirigido' => $row->SW_CURS_DIRIGIDO_COD !== null
+                            ? (int) $row->SW_CURS_DIRIGIDO_COD
+                            : null,
                         'Total_Matriculados' => (int) $row->total_matriculados,
                         'Fecha_Creacion' => $row->fecha_creacion_iso
                             ? strtotime((string) $row->fecha_creacion_iso)
@@ -432,13 +457,25 @@ class NewCapacController extends Controller
 
             $personal = collect($rawPersonal)->keyBy(fn($p) => trim((string) ($p->NRO_DOC ?? '')));
 
+            $responsableDni = null;
+            $cursoLocal = CursoNew::where('SW_CURS_AV_COD', $courseId)
+                ->first(['CODIGO', 'SW_CURS_RESP_COD']);
+
+            if ($cursoLocal && (int) $cursoLocal->SW_CURS_RESP_COD > 0) {
+                $responsableDni = Personal::where(
+                    'CODI_PERS',
+                    str_pad((string) $cursoLocal->SW_CURS_RESP_COD, 5, '0', STR_PAD_LEFT)
+                )->value('NRO_DOCU_IDEN');
+                $responsableDni = trim((string) $responsableDni);
+            }
+
             $fmt = fn($ts) => (int) $ts > 0
                 ? Carbon::createFromTimestamp((int) $ts, 'America/Lima')->format('Y-m-d H:i:s')
                 : null;
 
             $lista = collect($participantes)
                 ->filter(fn(array $part) => $personal->has(trim((string) ($part['dni'] ?? ''))))
-                ->map(function (array $part) use ($personal, $fmt) {
+                ->map(function (array $part) use ($personal, $fmt, $responsableDni) {
                     $dni = trim((string) ($part['dni'] ?? ''));
                     $p   = $personal->get($dni);
 
@@ -454,6 +491,7 @@ class NewCapacController extends Controller
                         'num_tel'         => trim($p->TELEFONO ?? ''),
                         'fecha_inicio'    => $fmt($part['timestart'] ?? 0),
                         'fecha_fin'       => $fmt($part['timeend'] ?? 0),
+                        'es_responsable'  => $responsableDni !== '' && $dni === $responsableDni,
                     ];
                 })
                 ->values();
@@ -1422,9 +1460,7 @@ class NewCapacController extends Controller
             DB::commit();
 
             $mensaje = 'Curso aperturado correctamente.';
-            if (! $quiereMatricula) {
-                $mensaje .= ' Programación creada sin matrícula automática.';
-            } elseif (! $puedeMatricular) {
+            if ($quiereMatricula && ! $puedeMatricular) {
                 $mensaje .= ' La matrícula deberá realizarse manualmente (dirigido a Otros).';
             }
             if ($notificarEmail) {
@@ -1682,6 +1718,14 @@ class NewCapacController extends Controller
         }
 
         $codPersonal = str_pad(trim((string) $request->input('codPersonal')), 5, '0', STR_PAD_LEFT);
+
+        if ((int) $curso->SW_CURS_RESP_COD > 0 && (int) $curso->SW_CURS_RESP_COD === (int) $codPersonal) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se puede desmatricular al responsable del curso.',
+            ], 403);
+        }
+
         $warnings = [];
 
         $matricula = DB::table('sw_matriculas')
@@ -1814,6 +1858,25 @@ class NewCapacController extends Controller
                     'success' => false,
                     'message' => 'No se pudo desmatricular: curso no encontrado en Moodle.',
                 ], 404);
+            }
+
+            $cursoLocal = CursoNew::where('SW_CURS_AV_COD', $courseId)
+                ->first(['CODIGO', 'SW_CURS_RESP_COD'])
+                ?? CursoNew::where('CODIGO', (int) $moodleCourse->idnumber)
+                    ->first(['CODIGO', 'SW_CURS_RESP_COD']);
+
+            if ($cursoLocal && (int) $cursoLocal->SW_CURS_RESP_COD > 0) {
+                $responsableDni = Personal::where(
+                    'CODI_PERS',
+                    str_pad((string) $cursoLocal->SW_CURS_RESP_COD, 5, '0', STR_PAD_LEFT)
+                )->value('NRO_DOCU_IDEN');
+
+                if (trim((string) $responsableDni) === $dni) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'No se puede desmatricular al responsable del curso.',
+                    ], 403);
+                }
             }
 
             DB::connection('mysql_grupoihb')->select(
