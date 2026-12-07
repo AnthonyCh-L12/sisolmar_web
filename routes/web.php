@@ -236,6 +236,13 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/obtener-plan-pce-new', [PlanesCapacitacionNewController::class, 'obtenerPlanPCENew']);
         Route::get('/obtener-plan-pca-new/{codCliente}', [PlanesCapacitacionNewController::class, 'obtenerPlanPCANew']);
         Route::get('/obtener-cursos-por-plan-new/{tipo_curso}', [PlanesCapacitacionNewController::class, 'obtenerCursosPorPlanNew']);
+        // PDFs de planes: carga, estado y descarga (carpeta compartida + respaldo estático)
+        Route::post('/planes-capacitacion/pdf/subir', [PlanesCapacitacionNewController::class, 'subirPdfPlan']);
+        Route::delete('/planes-capacitacion/pdf/eliminar', [PlanesCapacitacionNewController::class, 'eliminarPdfPlan']);
+        Route::get('/planes-capacitacion/pdf/info', [PlanesCapacitacionNewController::class, 'obtenerInfoPdfPlan']);
+        Route::get('/planes-capacitacion/pdf/historial', [PlanesCapacitacionNewController::class, 'listarHistorialPdfPlan']);
+        Route::get('/planes-capacitacion/pdf/version/{id}', [PlanesCapacitacionNewController::class, 'obtenerPdfPlanVersion'])->whereNumber('id');
+        Route::get('/planes-capacitacion/pdf/pca/{codCliente}', [PlanesCapacitacionNewController::class, 'obtenerPdfPlanPca']);
         // Sirve los PDFs oficiales de los planes evitando el acceso directo a /public/pdfs
         Route::get('/planes-capacitacion/pdf/{tipo}', [PlanesCapacitacionNewController::class, 'obtenerPdfPlan']);
         Route::get('/obtener-cursos-new', [NewCapacController::class, 'obtenerCursos']);
