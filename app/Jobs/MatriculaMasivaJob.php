@@ -8,6 +8,7 @@ use App\Models\Personal;
 use App\Models\Cursos;
 use App\Models\CursoNew;
 use App\Models\CursoProgramacion;
+use App\Services\MoodleMatriculaService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -167,8 +168,8 @@ class MatriculaMasivaJob implements ShouldQueue
                     'curso_nombre'   => $curso->nombre,
                     'estado'         => 'procesando',
                     'notificar_email' => $this->notificarEmail,
-                    'updated_at'     => now(),
-                    'created_at'     => now(),
+                    'updated_at'     => $this->marcaTiempoSqlServer(),
+                    'created_at'     => $this->marcaTiempoSqlServer(),
                 ]
             );
         } catch (\Exception $e) {
@@ -234,11 +235,22 @@ class MatriculaMasivaJob implements ShouldQueue
     private function marcarSeguimiento(string $jobId, array $datos): void
     {
         try {
-            $datos['updated_at'] = now();
+            $datos['updated_at'] = $this->marcaTiempoSqlServer();
             DB::table('matricula_masiva_jobs')->where('job_id', $jobId)->update($datos);
         } catch (\Exception $e) {
             Log::warning("MatriculaMasivaJob: no se pudo actualizar el seguimiento.", ['error' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * SQL Server interpreta las fechas 'Y-m-d H:i:s' según el DATEFORMAT de la
+     * sesión (en español, dmy) y puede lanzar "conversión de nvarchar en
+     * datetime fuera de intervalo". Se usa CONVERT con estilo 120 (ODBC
+     * canónico) para que el valor sea siempre inequívoco.
+     */
+    private function marcaTiempoSqlServer()
+    {
+        return DB::raw("CONVERT(datetime, '" . now()->format('Y-m-d H:i:s') . "', 120)");
     }
 
     private function notificarCoordinador(string $nombreCurso, array $resumen): void
@@ -555,83 +567,27 @@ class MatriculaMasivaJob implements ShouldQueue
 
     private function resolverUsuarioMoodle(Personal $personal, string $dni): int
     {
-        $moodleUser = DB::connection('mysql_grupoihb')->table('mdl_user')
-            ->where('username', $dni)
-            ->orWhere('idnumber', $dni)
-            ->first();
+        return $this->moodleMatricula()->resolverUsuarioMoodle($personal, $dni);
+    }
 
-        if ($moodleUser) {
-            return $moodleUser->id;
-        }
-
-        $firstname = trim(($personal->NOMB_1 ?? '') . ' ' . ($personal->NOMB_2 ?? ''));
-        $lastname  = trim(($personal->APEL_1 ?? '') . ' ' . ($personal->APEL_2 ?? ''));
-        $email     = !empty(trim($personal->PERS_EMAIL ?? '')) && filter_var(trim($personal->PERS_EMAIL), FILTER_VALIDATE_EMAIL)
-            ? trim($personal->PERS_EMAIL)
-            : "{$dni}@sisolmar.com";
-
-        $res = DB::connection('mysql_grupoihb')->select(
-            "SELECT F_USER_crear(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS user_id",
-            [$dni, 'Gpo$olSEE_1@', $firstname, $lastname, $email, '', '', '', '', '']
-        );
-
-        return $res[0]->user_id;
+    private function resolverCursoMoodle(Cursos $curso): ?object
+    {
+        return $this->moodleMatricula()->resolverCursoMoodle($curso);
     }
 
     private function matricularEnMoodle(int $moodleUserId, Cursos $curso, CursoProgramacion $prog): void
     {
-        $moodleCourseRef = $curso->codigo_moodle ?: $curso->codigo_curso;
-
-        $courseMoodle = DB::connection('mysql_grupoihb')->table('mdl_course')
-            ->where('id', $moodleCourseRef)
-            ->orWhere('idnumber', $moodleCourseRef)
-            ->first(['id', 'idnumber', 'category']);
-
-        $moodleCourseIdNumber = (string) ($courseMoodle ? $courseMoodle->idnumber : $moodleCourseRef);
-
-        if ($courseMoodle) {
-            $this->garantizarContextoMoodle($courseMoodle);
-        }
-
-        $fInic = Carbon::parse($prog->fecha_inicio)->format('Y-m-d H:i:s');
-        $fFin  = Carbon::parse($prog->fecha_final)->format('Y-m-d H:i:s');
-
-        DB::connection('mysql_grupoihb')->select(
-            "SELECT F_Matricular_R(?, ?, ?, ?, ?) AS result",
-            [$moodleUserId, $moodleCourseIdNumber, $fInic, $fFin, 5]
-        );
+        $this->moodleMatricula()->matricularEnMoodle($moodleUserId, $curso, $prog);
     }
 
     private function garantizarContextoMoodle(object $courseMoodle): void
     {
-        $context = DB::connection('mysql_grupoihb')->table('mdl_context')
-            ->where('contextlevel', 50)
-            ->where('instanceid', $courseMoodle->id)
-            ->first();
+        $this->moodleMatricula()->garantizarContextoMoodle($courseMoodle);
+    }
 
-        if ($context) return;
-
-        $categoryContext = DB::connection('mysql_grupoihb')->table('mdl_context')
-            ->where('contextlevel', 40)
-            ->where('instanceid', $courseMoodle->category)
-            ->first();
-
-        $contextId = DB::connection('mysql_grupoihb')->table('mdl_context')->insertGetId([
-            'contextlevel' => 50,
-            'instanceid'   => $courseMoodle->id,
-            'path'         => '',
-            'depth'        => 0,
-            'locked'       => 0,
-        ]);
-
-        $path  = ($categoryContext ? $categoryContext->path : '/1') . '/' . $contextId;
-        $depth = ($categoryContext ? $categoryContext->depth : 1) + 1;
-
-        DB::connection('mysql_grupoihb')->table('mdl_context')
-            ->where('id', $contextId)
-            ->update(['path' => $path, 'depth' => $depth]);
-
-        Log::info("MatriculaMasivaJob: contexto Moodle generado para curso ID: {$courseMoodle->id}");
+    private function moodleMatricula(): MoodleMatriculaService
+    {
+        return app(MoodleMatriculaService::class);
     }
 
     private function asignarResponsableEnMoodle(Cursos $curso, CursoProgramacion $prog): void
@@ -663,15 +619,15 @@ class MatriculaMasivaJob implements ShouldQueue
             return;
         }
 
-        $moodleCourseRef = $curso->codigo_moodle ?: $curso->codigo_curso;
-
-        $courseMoodle = DB::connection('mysql_grupoihb')->table('mdl_course')
-            ->where('id', $moodleCourseRef)
-            ->orWhere('idnumber', $moodleCourseRef)
-            ->first(['id', 'idnumber', 'category']);
+        $courseMoodle = $this->resolverCursoMoodle($curso);
 
         if (!$courseMoodle) {
-            Log::warning("MatriculaMasivaJob: no se encontró curso Moodle ({$moodleCourseRef}) para asignar responsable.");
+            Log::warning('MatriculaMasivaJob: no se encontró curso Moodle para asignar responsable.', [
+                'curso_id'       => $curso->codigo,
+                'codigo_moodle'  => $curso->codigo_moodle,
+                'codigo_curso'   => $curso->codigo_curso,
+                'cod_responsable' => $codResponsable,
+            ]);
             return;
         }
 

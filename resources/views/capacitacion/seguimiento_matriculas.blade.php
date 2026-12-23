@@ -1348,16 +1348,22 @@
                                 </template>
                                 <template x-if="mostrarAcciones">
                                     <td class="py-3 px-4 text-center">
-                                        <template x-if="!p.correo">
+                                        <template x-if="p.es_responsable">
+                                            <span
+                                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-primary/10 text-primary">
+                                                <i class="ti ti-user-star text-[11px]"></i> Responsable
+                                            </span>
+                                        </template>
+                                        <template x-if="!p.es_responsable && !p.correo">
                                             <span class="text-xs text-default-300">—</span>
                                         </template>
-                                        <template x-if="p.correo && recordatoriosEnviados[p.nroDoc]">
+                                        <template x-if="!p.es_responsable && p.correo && recordatoriosEnviados[p.nroDoc]">
                                             <span
                                                 class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-green-100 text-green-700">
                                                 <i class="ti ti-check text-[11px]"></i> Enviado
                                             </span>
                                         </template>
-                                        <template x-if="p.correo && !recordatoriosEnviados[p.nroDoc]">
+                                        <template x-if="!p.es_responsable && p.correo && !recordatoriosEnviados[p.nroDoc]">
                                             <button type="button" @click="enviarRecordatorio(p)"
                                                 class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold text-white bg-primary hover:bg-primary/90 shadow-sm shadow-primary/20 transition-all cursor-pointer">
                                                 <i class="ti ti-mail text-[12px]"></i>
@@ -2790,7 +2796,7 @@
             },
 
             enviarRecordatorio(p) {
-                if (this.enviandoRecordatorio[p.nroDoc] || this.recordatoriosEnviados[p.nroDoc]) return;
+                if (p.es_responsable || this.enviandoRecordatorio[p.nroDoc] || this.recordatoriosEnviados[p.nroDoc]) return;
                 this.enviandoRecordatorio[p.nroDoc] = true;
                 this.recordatoriosEnviados[p.nroDoc] = true;
                 fetch(`${VITE_URL_APP}/api/mail/enviar-recordatorio?course_id=${this.cursoId}`, {
@@ -2800,6 +2806,7 @@
                             'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || ''
                         },
                         body: JSON.stringify({
+                            dni: p.nroDoc,
                             email: p.correo,
                             full_name: p.nombreCompleto
                         })

@@ -4,11 +4,16 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CursoNew;
+use App\Models\PlanCapacitacionPdf;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 /**
  * Controlador de la vista "Planes de Capacitación" respaldado por sw_cursos_new.
@@ -291,30 +296,575 @@ class PlanesCapacitacionNewController extends Controller
     }
 
     /**
-     * Entrega los PDFs oficiales de los planes (PCE/PCA) desde storage/public.
+     * Guarda una nueva versión del PDF de un plan (PCE o PCA por cliente).
      *
-     * Se sirven a través de Laravel para evitar bloqueos (403) del servidor web
-     * al acceder directamente a /pdfs/*. Solo se permite una lista blanca.
+     * El archivo físico se escribe en la carpeta compartida configurada en el
+     * disco `planes` y en SQL Server solo se registra la referencia.
+     */
+    public function subirPdfPlan(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'tipo' => 'required|string|in:PCE,PCA',
+            'cod_cliente' => 'nullable|string|max:50',
+            'archivo' => 'required|file|mimes:pdf|max:20480',
+        ], [
+            'tipo.required' => 'Debe indicar el tipo de plan.',
+            'tipo.in' => 'El tipo de plan debe ser PCE o PCA.',
+            'archivo.required' => 'Debe seleccionar un archivo PDF.',
+            'archivo.mimes' => 'El archivo debe ser un PDF válido.',
+            'archivo.max' => 'El PDF no debe superar los 20 MB.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => $validator->errors()->first(),
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $tipo = strtoupper((string) $request->input('tipo'));
+        $codCliente = $tipo === 'PCA'
+            ? trim((string) $request->input('cod_cliente'))
+            : null;
+
+        if ($tipo === 'PCA') {
+            if ($codCliente === '') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Debe seleccionar un cliente para el plan PCA.',
+                ], 422);
+            }
+
+            $cliente = DB::connection('sqlsrv')
+                ->table('sw_clientes')
+                ->where('cod_legacy', $codCliente)
+                ->first();
+
+            if (!$cliente) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'El cliente seleccionado no existe.',
+                ], 422);
+            }
+        }
+
+        $archivo = $request->file('archivo');
+        $anio = (int) now()->format('Y');
+        $carpeta = strtolower($tipo);
+        $codigoArchivo = $tipo === 'PCA'
+            ? (preg_replace('/[^0-9A-Za-z_-]/', '', $codCliente) ?: 'cliente')
+            : (string) $anio;
+
+        $nombreArchivo = sprintf(
+            '%s_%s_%s_%s.pdf',
+            $tipo,
+            $codigoArchivo,
+            now()->format('Ymd_His'),
+            strtolower(Str::random(4))
+        );
+        $rutaRelativa = $carpeta . '/' . $nombreArchivo;
+        $disk = Storage::disk('planes');
+
+        try {
+            if (!$disk->directoryExists($carpeta)) {
+                $disk->makeDirectory($carpeta);
+            }
+
+            // putFileAs escribe por streaming: el PDF no se carga completo en memoria.
+            $disk->putFileAs($carpeta, $archivo, $nombreArchivo);
+
+            $nombreOriginal = trim(basename((string) $archivo->getClientOriginalName()));
+            if ($nombreOriginal === '') {
+                $nombreOriginal = $nombreArchivo;
+            }
+
+            $id = PlanCapacitacionPdf::registrarVersion([
+                'tipo' => $tipo,
+                'cod_cliente' => $codCliente,
+                'anio' => $anio,
+                'nombre_original' => mb_substr($nombreOriginal, 0, 255),
+                'nombre_archivo' => $nombreArchivo,
+                'ruta_relativa' => $rutaRelativa,
+                'tamano' => $archivo->getSize(),
+                'mime' => $archivo->getMimeType() ?: 'application/pdf',
+                'subido_por' => Auth::user()?->usuario ?? session('usuario'),
+            ]);
+        } catch (\Throwable $e) {
+            // Si falló el registro en BD, no dejamos un archivo huérfano en el share.
+            try {
+                if ($disk->exists($rutaRelativa)) {
+                    $disk->delete($rutaRelativa);
+                }
+            } catch (\Throwable $cleanupError) {
+                Log::warning('No se pudo limpiar el PDF huérfano de planes', [
+                    'ruta' => $rutaRelativa,
+                    'error' => $cleanupError->getMessage(),
+                ]);
+            }
+
+            Log::error('Error al subir PDF de plan de capacitación', [
+                'tipo' => $tipo,
+                'cod_cliente' => $codCliente,
+                'error' => $e->getMessage(),
+                'line' => $e->getLine(),
+                'file' => $e->getFile(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo guardar el PDF. Verifique el acceso a la carpeta compartida.',
+            ], 500);
+        }
+
+        $registro = PlanCapacitacionPdf::vigente($tipo, $codCliente);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'PDF actualizado correctamente.',
+            'id' => $id,
+            'info' => $registro ? $this->formatearInfoPdf($registro) : null,
+        ]);
+    }
+
+    /**
+     * Elimina el PDF vigente de un plan y su archivo en la carpeta compartida.
+     *
+     * Las versiones anteriores quedan como historial inactivo; si no existe
+     * un PDF subido se mantiene el respaldo estático que corresponda.
+     */
+    public function eliminarPdfPlan(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'tipo' => 'required|string|in:PCE,PCA',
+            'cod_cliente' => 'nullable|string|max:50',
+        ], [
+            'tipo.required' => 'Debe indicar el tipo de plan.',
+            'tipo.in' => 'El tipo de plan debe ser PCE o PCA.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => $validator->errors()->first(),
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $tipo = strtoupper((string) $request->input('tipo'));
+        $codCliente = $tipo === 'PCA'
+            ? trim((string) $request->input('cod_cliente'))
+            : null;
+
+        if ($tipo === 'PCA' && $codCliente === '') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Debe indicar el cliente del plan PCA.',
+            ], 422);
+        }
+
+        $registro = PlanCapacitacionPdf::vigente($tipo, $codCliente);
+
+        if (!$registro) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No hay un PDF cargado para este plan.',
+            ], 404);
+        }
+
+        try {
+            $disk = Storage::disk('planes');
+
+            if ($disk->exists($registro->ruta_relativa)) {
+                $eliminado = $disk->delete($registro->ruta_relativa);
+
+                if (!$eliminado) {
+                    throw new \RuntimeException('No se pudo eliminar el archivo de la carpeta compartida.');
+                }
+            }
+
+            DB::connection('sqlsrv')
+                ->table('sw_capacitacion_planes_pdf')
+                ->where('id', $registro->id)
+                ->delete();
+        } catch (\Throwable $e) {
+            Log::error('Error al eliminar PDF de plan de capacitación', [
+                'tipo' => $tipo,
+                'cod_cliente' => $codCliente,
+                'ruta' => $registro->ruta_relativa,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo eliminar el PDF. Verifique el acceso a la carpeta compartida.',
+            ], 500);
+        }
+
+        $info = $this->infoFallbackPdf($tipo, $codCliente);
+        $info['total_versiones'] = PlanCapacitacionPdf::contarVersiones($tipo, $codCliente);
+        $info['historial'] = [];
+
+        return response()->json([
+            'success' => true,
+            'message' => 'PDF eliminado correctamente.',
+            'info' => $info,
+        ]);
+    }
+
+    /**
+     * Historial global de planes subidos: todas las versiones de PCE y PCA.
+     */
+    public function listarHistorialPdfPlan(Request $request): JsonResponse
+    {
+        try {
+            $registros = PlanCapacitacionPdf::historialGlobal();
+
+            $codigosPca = $registros
+                ->where('tipo', 'PCA')
+                ->pluck('cod_cliente')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            $clientes = [];
+
+            if (!empty($codigosPca)) {
+                $clientes = DB::connection('sqlsrv')
+                    ->table('sw_clientes')
+                    ->whereIn('cod_legacy', $codigosPca)
+                    ->pluck('abreviatura', 'cod_legacy')
+                    ->all();
+            }
+
+            $items = $registros->map(function ($registro) use ($clientes) {
+                $tamano = (int) ($registro->tamano ?? 0);
+                $esPca = $registro->tipo === 'PCA';
+
+                return [
+                    'id' => $registro->id,
+                    'tipo' => $registro->tipo,
+                    'cod_cliente' => $registro->cod_cliente,
+                    'cliente' => $esPca
+                        ? ($clientes[$registro->cod_cliente] ?? ('Cliente ' . $registro->cod_cliente))
+                        : 'Plan general de la organización',
+                    'nombre_archivo' => $registro->nombre_original ?: $registro->nombre_archivo,
+                    'tamano' => $tamano,
+                    'tamano_legible' => $this->formatearTamanoPdf($tamano),
+                    'subido_por' => $registro->subido_por ?: 'Sistema',
+                    'fecha_creacion' => $registro->fecha_creacion
+                        ? Carbon::parse($registro->fecha_creacion)->format('d/m/Y H:i')
+                        : null,
+                    'habilitado' => (bool) $registro->habilitado,
+                ];
+            })->values()->all();
+
+            return response()->json([
+                'success' => true,
+                'items' => $items,
+                'total' => count($items),
+                'vigentes' => count(array_filter($items, fn ($item) => $item['habilitado'])),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('Error al obtener el historial de planes subidos', [
+                'error' => $e->getMessage(),
+                'line' => $e->getLine(),
+                'file' => $e->getFile(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo obtener el historial de planes.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Estado del PDF vigente para la interfaz (metadatos, no el archivo).
+     */
+    public function obtenerInfoPdfPlan(Request $request): JsonResponse
+    {
+        try {
+            $tipo = strtoupper((string) $request->query('tipo', 'PCE'));
+            if (!in_array($tipo, ['PCE', 'PCA'], true)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'El tipo de plan debe ser PCE o PCA.',
+                ], 422);
+            }
+
+            $codCliente = $tipo === 'PCA'
+                ? trim((string) $request->query('cod_cliente', ''))
+                : null;
+
+            if ($tipo === 'PCA' && $codCliente === '') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Debe indicar el cliente para consultar el plan PCA.',
+                ], 422);
+            }
+
+            $registro = PlanCapacitacionPdf::vigente($tipo, $codCliente);
+            $info = $registro
+                ? $this->formatearInfoPdf($registro)
+                : $this->infoFallbackPdf($tipo, $codCliente);
+
+            $info['total_versiones'] = PlanCapacitacionPdf::contarVersiones($tipo, $codCliente);
+            $info['historial'] = PlanCapacitacionPdf::historial($tipo, $codCliente, 5)
+                ->map(fn ($version) => [
+                    'id' => $version->id,
+                    'nombre_archivo' => $version->nombre_original,
+                    'fecha_creacion' => $version->fecha_creacion
+                        ? Carbon::parse($version->fecha_creacion)->format('d/m/Y H:i')
+                        : null,
+                    'subido_por' => $version->subido_por ?: 'Sistema',
+                    'habilitado' => (bool) $version->habilitado,
+                ])
+                ->values()
+                ->all();
+
+            return response()->json(array_merge(['success' => true], $info));
+        } catch (\Throwable $e) {
+            Log::error('Error al obtener información del PDF de plan', [
+                'error' => $e->getMessage(),
+                'line' => $e->getLine(),
+                'file' => $e->getFile(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo obtener la información del PDF.',
+            ], 500);
+        }
+    }
+
+    /**
+     * Entrega el PDF vigente de PCE o de los clientes PCA con archivo estático.
+     *
+     * Primero busca una versión subida a la carpeta compartida. Si no existe,
+     * conserva los PDFs oficiales anteriores como respaldo.
      */
     public function obtenerPdfPlan(string $tipo)
     {
-        $archivos = [
-            'pce-oficial-2026' => 'PCE OFICIAL 2026.pdf',
-            'pca-cosco' => 'PCA_COSCO.pdf',
-            'pca-mll2' => 'PCA_MLL2.pdf',
+        $tipoKey = strtolower(trim($tipo));
+
+        $mapa = [
+            'pce' => ['PCE', null],
+            'pce-oficial-2026' => ['PCE', null],
+            'pca-cosco' => ['PCA', '10535'],
+            'pca-mll2' => ['PCA', '36628'],
         ];
 
-        abort_unless(isset($archivos[$tipo]), 404);
+        abort_unless(isset($mapa[$tipoKey]), 404);
 
-        $nombre = $archivos[$tipo];
-        $ruta = public_path('pdfs/' . $nombre);
+        [$plan, $codCliente] = $mapa[$tipoKey];
 
-        abort_unless(is_file($ruta), 404, 'El archivo PDF no se encuentra en el servidor.');
+        return $this->responderPdfPlan($plan, $codCliente);
+    }
 
-        return response()->file($ruta, [
+    /**
+     * Entrega una versión específica del historial (por id de registro).
+     */
+    public function obtenerPdfPlanVersion(int $id)
+    {
+        $registro = DB::connection('sqlsrv')
+            ->table('sw_capacitacion_planes_pdf')
+            ->where('id', $id)
+            ->first();
+
+        abort_unless($registro, 404, 'La versión solicitada no existe.');
+
+        $disk = Storage::disk('planes');
+
+        abort_unless(
+            $disk->exists($registro->ruta_relativa),
+            404,
+            'El archivo de esta versión no está disponible.'
+        );
+
+        return $this->responderPdfSubido($registro, $disk);
+    }
+
+    /**
+     * Entrega el PDF vigente de un cliente PCA cualquiera.
+     */
+    public function obtenerPdfPlanPca(string $codCliente)
+    {
+        return $this->responderPdfPlan('PCA', trim($codCliente));
+    }
+
+    /**
+     * @return \Symfony\Component\HttpFoundation\StreamedResponse|\Symfony\Component\HttpFoundation\BinaryFileResponse
+     */
+    private function responderPdfPlan(string $tipo, ?string $codCliente)
+    {
+        $registro = PlanCapacitacionPdf::vigente($tipo, $codCliente);
+
+        if ($registro) {
+            $disk = Storage::disk('planes');
+
+            if ($disk->exists($registro->ruta_relativa)) {
+                return $this->responderPdfSubido($registro, $disk);
+            }
+
+            Log::warning('PDF de plan registrado pero ausente en la carpeta compartida', [
+                'tipo' => $tipo,
+                'cod_cliente' => $codCliente,
+                'ruta' => $registro->ruta_relativa,
+            ]);
+        }
+
+        $archivoEstatico = $this->archivoEstaticoPdf($tipo, $codCliente);
+
+        if ($archivoEstatico !== null) {
+            $ruta = public_path('pdfs/' . $archivoEstatico);
+
+            if (is_file($ruta)) {
+                return response()->file($ruta, [
+                    'Content-Type' => 'application/pdf',
+                    'Content-Disposition' => 'inline; filename="' . $archivoEstatico . '"',
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Cache-Control' => 'private, no-store, max-age=0',
+                ]);
+            }
+        }
+
+        abort(404, 'No hay un PDF disponible para este plan.');
+    }
+
+    private function responderPdfSubido(object $registro, $disk)
+    {
+        $stream = $disk->readStream($registro->ruta_relativa);
+
+        abort_unless(is_resource($stream), 404, 'El archivo PDF no se encuentra disponible.');
+
+        $nombre = $this->nombrePdfSeguro(
+            $registro->nombre_original ?: $registro->nombre_archivo
+        );
+
+        return response()->stream(function () use ($stream) {
+            fpassthru($stream);
+
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }, 200, [
             'Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="' . $nombre . '"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store, max-age=0',
         ]);
+    }
+
+    private function archivoEstaticoPdf(string $tipo, ?string $codCliente): ?string
+    {
+        if ($tipo === 'PCE') {
+            return 'PCE OFICIAL 2026.pdf';
+        }
+
+        if ($tipo === 'PCA') {
+            return match ((string) $codCliente) {
+                '10535' => 'PCA_COSCO.pdf',
+                '36628' => 'PCA_MLL2.pdf',
+                default => null,
+            };
+        }
+
+        return null;
+    }
+
+    private function formatearInfoPdf(object $registro): array
+    {
+        $tamano = (int) ($registro->tamano ?? 0);
+
+        return [
+            'id' => $registro->id,
+            'existe' => true,
+            'origen' => 'subido',
+            'nombre_archivo' => $registro->nombre_original ?: $registro->nombre_archivo,
+            'nombre_fisico' => $registro->nombre_archivo,
+            'fecha_creacion' => $registro->fecha_creacion
+                ? Carbon::parse($registro->fecha_creacion)->format('d/m/Y H:i')
+                : null,
+            'subido_por' => $registro->subido_por ?: 'Sistema',
+            'tamano' => $tamano,
+            'tamano_legible' => $this->formatearTamanoPdf($tamano),
+            'mensaje' => null,
+        ];
+    }
+
+    private function infoFallbackPdf(string $tipo, ?string $codCliente): array
+    {
+        if ($tipo === 'PCE') {
+            return [
+                'existe' => true,
+                'origen' => 'estatico',
+                'nombre_archivo' => 'PCE OFICIAL 2026.pdf',
+                'nombre_fisico' => null,
+                'fecha_creacion' => null,
+                'subido_por' => null,
+                'tamano' => null,
+                'tamano_legible' => null,
+                'mensaje' => 'Aún no se ha subido un PDF personalizado. Se muestra el PDF oficial.',
+            ];
+        }
+
+        $estatico = $this->archivoEstaticoPdf('PCA', $codCliente);
+
+        if ($estatico !== null) {
+            return [
+                'existe' => true,
+                'origen' => 'estatico',
+                'nombre_archivo' => $estatico,
+                'nombre_fisico' => null,
+                'fecha_creacion' => null,
+                'subido_por' => null,
+                'tamano' => null,
+                'tamano_legible' => null,
+                'mensaje' => 'Aún no se ha subido un PDF personalizado. Se muestra el PDF oficial.',
+            ];
+        }
+
+        return [
+            'existe' => false,
+            'origen' => 'no_cargado',
+            'nombre_archivo' => null,
+            'nombre_fisico' => null,
+            'fecha_creacion' => null,
+            'subido_por' => null,
+            'tamano' => null,
+            'tamano_legible' => null,
+            'mensaje' => 'Aún no hay un PDF cargado para este plan.',
+        ];
+    }
+
+    private function formatearTamanoPdf(int $bytes): string
+    {
+        if ($bytes <= 0) {
+            return '0 KB';
+        }
+
+        if ($bytes >= 1048576) {
+            return number_format($bytes / 1048576, 2, ',', '.') . ' MB';
+        }
+
+        return number_format($bytes / 1024, 0, ',', '.') . ' KB';
+    }
+
+    private function nombrePdfSeguro(?string $nombre): string
+    {
+        $nombre = basename((string) $nombre);
+        $nombre = preg_replace('/[\r\n"]+/', '', $nombre) ?? '';
+        $nombre = Str::ascii($nombre);
+        $nombre = preg_replace('/[^A-Za-z0-9\s._-]/', '_', $nombre) ?? '';
+        $nombre = trim($nombre);
+
+        if ($nombre === '' || !str_ends_with(strtolower($nombre), '.pdf')) {
+            return 'plan_capacitacion.pdf';
+        }
+
+        return $nombre;
     }
 
     /**

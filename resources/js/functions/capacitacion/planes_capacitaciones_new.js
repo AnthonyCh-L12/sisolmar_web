@@ -1,6 +1,10 @@
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
 import axios from "axios";
+
+axios.defaults.withCredentials = true;
+const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+if (csrfToken) {
+    axios.defaults.headers.common["X-CSRF-TOKEN"] = csrfToken;
+}
 
 export default document.addEventListener("alpine:init", () => {
     Alpine.data("planesCapacAppNew", () => ({
@@ -22,358 +26,526 @@ export default document.addEventListener("alpine:init", () => {
         paginaActual: 1,
         cursosPorPagina: 5,
         openSeleccionCliente: false,
+        pcaAccion: "ver",
         clientesPCA: [],
         loadingClientesPCA: false,
         selectedClientePCA: "",
         pdfTitulo: "Plan de Capacitación Estándar (PCE)",
         pdfDownloadNombre: "Plan_Capacitacion_Estandar_PCE_" + new Date().getFullYear() + ".pdf",
+        pdfTipo: "PCE",
+        pdfCodCliente: "",
+        pdfClienteNombre: "",
+        pdfMeta: null,
+        eliminandoPdf: false,
 
-        generarDocEstiloPCE(data, tituloCabecera) {
-            const anio = data.Anio;
+        // Estado de los PDFs subidos a la carpeta compartida
+        infoPdfPce: null,
+        loadingInfoPce: false,
+        infoPdfPca: null,
+        loadingInfoPca: false,
+        infoPdfSubida: null,
+        loadingInfoSubida: false,
 
-            const doc = new jsPDF({
-                orientation: "landscape",
-                unit: "mm",
-                format: "a4",
-            });
+        // Historial global de planes subidos
+        openHistorial: false,
+        historialPdf: [],
+        loadingHistorial: false,
+        filtroHistorialTipo: "TODOS",
 
-            const months = [
-                "ENERO",
-                "FEBRERO",
-                "MARZO",
-                "ABRIL",
-                "MAYO",
-                "JUNIO",
-                "JULIO",
-                "AGOSTO",
-                "SETIEMBRE",
-                "OCTUBRE",
-                "NOVIEMBRE",
-                "DICIEMBRE",
-            ];
-
-            const monthHeaders = [
-                "ENE",
-                "FEB",
-                "MAR",
-                "ABR",
-                "MAY",
-                "JUN",
-                "JUL",
-                "AGO",
-                "SEP",
-                "OCT",
-                "NOV",
-                "DIC",
-            ];
-            const esPCA = !(data.Sistemas && data.Sistemas.length) && !!data.Cursos;
-            const TOTAL_COLS = (esPCA ? 4 : 5) + 24;
-
-            const rawRows = [];
-
-            const armarFila = (curso, item) => {
-                const row = {
-                    isSystem: false,
-                    item: String(item),
-                    curso: (curso.Nombre || "").toUpperCase(),
-                    dirigido: (curso.Dirigido_a || "").toUpperCase(),
-                    area: (curso.Area_Resp || "").toUpperCase(),
-                    tiempo: curso.Tiempo_Horas
-                        ? String(curso.Tiempo_Horas).toUpperCase() === "1"
-                            ? "01 HORA"
-                            : String(curso.Tiempo_Horas).toUpperCase()
-                        : "01 HORA",
-                };
-
-                for (const m of months) {
-                    row[`${m}_1`] = "";
-                    row[`${m}_2`] = "";
-                }
-
-                for (const prog of curso.Programaciones || []) {
-                    let mesNorm = (prog.Mes || "").toUpperCase().trim();
-                    if (mesNorm === "SEPTIEMBRE") mesNorm = "SETIEMBRE";
-                    const idx = months.indexOf(mesNorm);
-                    if (idx < 0) continue;
-                    const key = `${months[idx]}_${prog.Bloque}`;
-                    if (prog.Ejecutado) row[key] = "E";
-                    else if (prog.Programado) row[key] = "P";
-                    else if (prog.Reprogramado) row[key] = "R";
-                }
-
-                return row;
-            };
-
-            if (data.Sistemas && data.Sistemas.length) {
-                for (const sistema of data.Sistemas) {
-                    rawRows.push({
-                        isSystem: true,
-                        label: sistema.Nombre.toUpperCase(),
-                    });
-
-                    if (sistema.Cursos.length === 0) {
-                        rawRows.push({ isEmpty: true });
-                        continue;
-                    }
-
-                    let item = 0;
-
-                    for (const curso of sistema.Cursos) {
-                        item++;
-                        rawRows.push(armarFila(curso, item));
-                    }
-                }
-            } else {
-                // PCA: lista plana sin agrupación por sistemas
-                let item = 0;
-                for (const curso of data.Cursos || []) {
-                    item++;
-                    rawRows.push(armarFila(curso, item));
-                }
-            }
-
-            const bodyRows = rawRows.map((r) => {
-                if (r.isSystem) {
-                    return [
-                        {
-                            content: r.label,
-                            colSpan: TOTAL_COLS,
-                            styles: {
-                                fillColor: [184, 204, 228],
-                                textColor: [0, 0, 0],
-                                fontStyle: "bold",
-                                fontSize: 7,
-                                halign: "left",
-                                cellPadding: {
-                                    top: 2,
-                                    bottom: 2,
-                                    left: 2,
-                                    right: 2,
-                                },
-                            },
-                        },
-                    ];
-                }
-
-                if (r.isEmpty) {
-                    return Array.from({ length: TOTAL_COLS }, () => ({
-                        content: "",
-                        styles: {
-                            cellPadding: {
-                                top: 3,
-                                bottom: 3,
-                                left: 2,
-                                right: 2,
-                            },
-                            lineColor: [0, 0, 0],
-                            lineWidth: 0.1,
-                        },
-                    }));
-                }
-
-                return esPCA
-                    ? [
-                          r.item,
-                          r.curso,
-                          r.dirigido,
-                          r.tiempo,
-                          ...months.flatMap((m) => [
-                              r[`${m}_1`] || "",
-                              r[`${m}_2`] || "",
-                          ]),
-                      ]
-                    : [
-                          r.item,
-                          r.curso,
-                          r.dirigido,
-                          r.area,
-                          r.tiempo,
-                          ...months.flatMap((m) => [
-                              r[`${m}_1`] || "",
-                              r[`${m}_2`] || "",
-                          ]),
-                      ];
-            });
-
-            const periodoCronograma = esPCA
-                ? `${anio} - ${Number(anio) + 1}`
-                : `${anio}`;
-
-            autoTable(doc, {
-                startY: 10,
-                margin: { left: 5, right: 5 },
-                head: [
-                    [
-                        {
-                            content: tituloCabecera,
-                            colSpan: TOTAL_COLS,
-                            styles: {
-                                fillColor: [184, 204, 228],
-                                textColor: [0, 0, 0],
-                                fontStyle: "bold",
-                                fontSize: 10,
-                                halign: "center",
-                                valign: "middle",
-                                cellPadding: {
-                                    top: 4,
-                                    bottom: 4,
-                                    left: 2,
-                                    right: 2,
-                                },
-                            },
-                        },
-                    ],
-                    [
-                        {
-                            content: "ITEM",
-                            rowSpan: 2,
-                            styles: { halign: "center", valign: "middle" },
-                        },
-                        {
-                            content: "TEMA",
-                            rowSpan: 2,
-                            styles: { halign: "center", valign: "middle" },
-                        },
-                        {
-                            content: "DIRIGIDO A",
-                            rowSpan: 2,
-                            styles: { halign: "center", valign: "middle" },
-                        },
-                        ...(esPCA
-                            ? []
-                            : [
-                                  {
-                                      content: "ÁREA\nRESPONSABLE",
-                                      rowSpan: 2,
-                                      styles: {
-                                          halign: "center",
-                                          valign: "middle",
-                                      },
-                                  },
-                              ]),
-                        {
-                            content: "TIEMPO",
-                            rowSpan: 2,
-                            styles: { halign: "center", valign: "middle" },
-                        },
-                        {
-                            content: `CRONOGRAMA ${periodoCronograma}`,
-                            colSpan: 24,
-                            styles: {
-                                halign: "center",
-                                valign: "middle",
-                                fontStyle: "bold",
-                            },
-                        },
-                    ],
-                    [
-                        ...monthHeaders.map((m) => ({
-                            content: m,
-                            colSpan: 2,
-                            styles: { halign: "center", valign: "middle" },
-                        })),
-                    ],
-                ],
-                body: bodyRows,
-                styles: {
-                    fontSize: 6,
-                    cellPadding: {
-                        top: 1.5,
-                        bottom: 1.5,
-                        left: 1.5,
-                        right: 1.5,
-                    },
-                    valign: "middle",
-                    lineColor: [0, 0, 0],
-                    lineWidth: 0.1,
-                },
-                headStyles: {
-                    fillColor: [255, 255, 255],
-                    textColor: [0, 0, 0],
-                    fontSize: 6,
-                    fontStyle: "bold",
-                    halign: "center",
-                    valign: "middle",
-                },
-                columnStyles: {
-                    0: { cellWidth: 8, halign: "center" }, // ITEM
-                    [esPCA ? 3 : 4]: { cellWidth: 12, halign: "center" }, // TIEMPO
-                    ...Object.fromEntries(
-                        Array.from({ length: 24 }, (_, i) => [
-                            i + (esPCA ? 4 : 5),
-                            { cellWidth: 5, halign: "center" },
-                        ]),
-                    ),
-                },
-                didParseCell(data) {
-                    if (
-                        data.section === "body" &&
-                        data.column.index >= (esPCA ? 4 : 5)
-                    ) {
-                        const val = data.cell.text
-                            ?.join("")
-                            ?.trim()
-                            ?.toUpperCase();
-                        if (val === "P") {
-                            data.cell.styles.fillColor = [220, 38, 38];
-                            data.cell.styles.textColor = [255, 255, 255];
-                            data.cell.styles.fontStyle = "bold";
-                        } else if (val === "E") {
-                            data.cell.styles.fillColor = [37, 99, 235];
-                            data.cell.styles.textColor = [255, 255, 255];
-                            data.cell.styles.fontStyle = "bold";
-                        } else if (val === "R") {
-                            data.cell.styles.fillColor = [234, 88, 12];
-                            data.cell.styles.textColor = [255, 255, 255];
-                            data.cell.styles.fontStyle = "bold";
-                        }
-                    }
-                },
-            });
-
-            return doc;
-        },
+        // Modal de actualización de PDF
+        openSubirPdf: false,
+        subirPdfTipo: "PCE",
+        subirPdfCodCliente: "",
+        subirPdfClienteNombre: "",
+        archivoPdf: null,
+        subiendoPdf: false,
+        progresoSubida: 0,
+        dragActivo: false,
+        errorPdf: "",
 
         async abrirPDF() {
+            this.pdfTipo = "PCE";
+            this.pdfCodCliente = "";
+            this.pdfClienteNombre = "";
             this.pdfTitulo = "Plan de Capacitación Estándar (PCE)";
-            this.pdfDownloadNombre = "PCE OFICIAL 2026.pdf";
-            await this.cargarPdfPlan("pce-oficial-2026", { cerrarSeleccion: false });
+            this.pdfDownloadNombre =
+                "Plan_Capacitacion_Estandar_PCE_" + new Date().getFullYear() + ".pdf";
+
+            await this.cargarInfoPce();
+            this.pdfMeta = this.infoPdfPce;
+
+            await this.cargarPdfPlan("pce", { cerrarSeleccion: false });
         },
 
-        async cargarPdfPlan(tipo, { cerrarSeleccion = true } = {}) {
-            Swal.fire({
-                title: "Generando PDF...",
-                allowOutsideClick: false,
-                didOpen: () => Swal.showLoading(),
-            });
+        async fetchPdfBlob(url) {
+            const { data } = await axios.get(url, { responseType: "blob" });
+            return data instanceof Blob
+                ? data
+                : new Blob([data], { type: "application/pdf" });
+        },
+
+        mostrarPdfBlob(blob, { cerrarSeleccion = true } = {}) {
+            if (this.pdfUrl && this.pdfUrl.startsWith("blob:")) {
+                URL.revokeObjectURL(this.pdfUrl);
+            }
+
+            this.pdfUrl = URL.createObjectURL(blob);
+            if (cerrarSeleccion) this.openSeleccionCliente = false;
+            this.open = true;
+        },
+
+        async cargarPdfPlan(tipo, { cerrarSeleccion = true, silencioso = false } = {}) {
+            if (!silencioso) {
+                Swal.fire({
+                    title: "Cargando PDF...",
+                    allowOutsideClick: false,
+                    didOpen: () => Swal.showLoading(),
+                });
+            }
 
             try {
-                const { data } = await axios.get(
+                const blob = await this.fetchPdfBlob(
                     `${VITE_URL_APP}/api/planes-capacitacion/pdf/${tipo}`,
-                    { responseType: "blob" },
                 );
 
-                const blob = data instanceof Blob
-                    ? data
-                    : new Blob([data], { type: "application/pdf" });
-
-                if (this.pdfUrl && this.pdfUrl.startsWith("blob:")) {
-                    URL.revokeObjectURL(this.pdfUrl);
-                }
-                this.pdfUrl = URL.createObjectURL(blob);
-
-                Swal.close();
-                if (cerrarSeleccion) this.openSeleccionCliente = false;
-                this.open = true;
+                this.mostrarPdfBlob(blob, { cerrarSeleccion });
+                if (!silencioso) Swal.close();
+                return true;
             } catch (e) {
-                Swal.close();
+                if (!silencioso) {
+                    Swal.close();
+                    console.error(e);
+                    Swal.fire({
+                        icon: "error",
+                        title: "PDF no disponible",
+                        text: "No se pudo obtener el PDF del plan. Es posible que aún no se haya cargado.",
+                    });
+                }
+                return false;
+            }
+        },
+
+        async obtenerInfoPdf(tipo, codCliente = "") {
+            const params = { tipo };
+            if (tipo === "PCA") params.cod_cliente = codCliente;
+
+            const { data } = await axios.get(
+                `${VITE_URL_APP}/api/planes-capacitacion/pdf/info`,
+                { params },
+            );
+
+            if (!data?.success) {
+                throw new Error(data?.message || "No se pudo consultar el PDF.");
+            }
+
+            return data;
+        },
+
+        async cargarInfoPce() {
+            this.loadingInfoPce = true;
+            try {
+                this.infoPdfPce = await this.obtenerInfoPdf("PCE");
+            } catch (e) {
+                console.error(e);
+                this.infoPdfPce = null;
+            } finally {
+                this.loadingInfoPce = false;
+            }
+        },
+
+        async cargarInfoPca() {
+            if (!this.selectedClientePCA) {
+                this.infoPdfPca = null;
+                return;
+            }
+
+            this.loadingInfoPca = true;
+            try {
+                this.infoPdfPca = await this.obtenerInfoPdf(
+                    "PCA",
+                    this.selectedClientePCA,
+                );
+            } catch (e) {
+                console.error(e);
+                this.infoPdfPca = null;
+            } finally {
+                this.loadingInfoPca = false;
+            }
+        },
+
+        async abrirHistorial() {
+            this.openHistorial = true;
+            this.filtroHistorialTipo = "TODOS";
+            await this.cargarHistorial();
+        },
+
+        cerrarHistorial() {
+            this.openHistorial = false;
+        },
+
+        async cargarHistorial() {
+            this.loadingHistorial = true;
+            try {
+                const { data } = await axios.get(
+                    `${VITE_URL_APP}/api/planes-capacitacion/pdf/historial`,
+                );
+                this.historialPdf =
+                    data?.success && Array.isArray(data.items)
+                        ? data.items
+                        : [];
+            } catch (e) {
+                console.error(e);
+                this.historialPdf = [];
+                Swal.fire({
+                    icon: "error",
+                    title: "Historial no disponible",
+                    text: "No se pudo cargar el historial de planes subidos.",
+                });
+            } finally {
+                this.loadingHistorial = false;
+            }
+        },
+
+        get historialFiltrado() {
+            if (this.filtroHistorialTipo === "TODOS") {
+                return this.historialPdf;
+            }
+            return this.historialPdf.filter(
+                (item) => item.tipo === this.filtroHistorialTipo,
+            );
+        },
+
+        get historialVigentes() {
+            return this.historialFiltrado.filter((item) => item.habilitado)
+                .length;
+        },
+
+        async previsualizarHistorial(item) {
+            if (!item?.id) return;
+
+            const nombre =
+                item.nombre_archivo || `${item.tipo}_${item.id}.pdf`;
+
+            this.pdfTipo = item.tipo;
+            this.pdfCodCliente = item.cod_cliente || "";
+            this.pdfClienteNombre = item.cliente || "";
+            this.pdfTitulo = `${item.tipo} · ${item.cliente || "Plan"}`;
+            this.pdfDownloadNombre = nombre;
+            this.pdfMeta = {
+                ...item,
+                origen: item.habilitado ? "subido" : "historial",
+            };
+
+            await this.cargarPdfPlan(`version/${item.id}`, {
+                cerrarSeleccion: false,
+                silencioso: false,
+            });
+        },
+
+        abrirSubirPdf(tipo, codCliente = "", nombreCliente = "") {
+            this.subirPdfTipo = tipo;
+            this.subirPdfCodCliente = codCliente || "";
+            this.subirPdfClienteNombre = nombreCliente || "";
+            this.archivoPdf = null;
+            this.progresoSubida = 0;
+            this.errorPdf = "";
+            this.dragActivo = false;
+            this.infoPdfSubida = null;
+            this.openSubirPdf = true;
+            this.cargarInfoSubida();
+        },
+
+        abrirSubirPdfPca() {
+            if (!this.selectedClientePCA) return;
+
+            const cliente = this.clientesPCA.find(
+                (c) => String(c.cod_legacy) === String(this.selectedClientePCA),
+            );
+
+            this.abrirSubirPdf(
+                "PCA",
+                this.selectedClientePCA,
+                cliente?.descripcion || "",
+            );
+        },
+
+        cerrarSubirPdf() {
+            if (this.subiendoPdf) return;
+            this.openSubirPdf = false;
+            this.archivoPdf = null;
+            this.progresoSubida = 0;
+            this.errorPdf = "";
+            this.dragActivo = false;
+            this.infoPdfSubida = null;
+        },
+
+        async cargarInfoSubida() {
+            this.loadingInfoSubida = true;
+            try {
+                this.infoPdfSubida = await this.obtenerInfoPdf(
+                    this.subirPdfTipo,
+                    this.subirPdfCodCliente,
+                );
+            } catch (e) {
+                console.error(e);
+                this.infoPdfSubida = null;
+            } finally {
+                this.loadingInfoSubida = false;
+            }
+        },
+
+        seleccionarArchivoPdf(event) {
+            const archivo = event.target.files?.[0];
+            this.asignarArchivoPdf(archivo);
+            if (event.target) event.target.value = "";
+        },
+
+        soltarArchivoPdf(event) {
+            const archivo = event.dataTransfer?.files?.[0];
+            this.asignarArchivoPdf(archivo);
+        },
+
+        asignarArchivoPdf(archivo) {
+            if (!archivo) return;
+
+            this.errorPdf = "";
+
+            const esPdf =
+                archivo.type === "application/pdf" ||
+                /\.pdf$/i.test(archivo.name);
+
+            if (!esPdf) {
+                this.archivoPdf = null;
+                this.errorPdf = "El archivo seleccionado no es un PDF válido.";
+                return;
+            }
+
+            if (archivo.size > 20 * 1024 * 1024) {
+                this.archivoPdf = null;
+                this.errorPdf = "El PDF supera el tamaño máximo permitido de 20 MB.";
+                return;
+            }
+
+            this.archivoPdf = archivo;
+            this.progresoSubida = 0;
+        },
+
+        formatearTamano(bytes) {
+            if (!bytes || bytes <= 0) return "0 KB";
+            if (bytes >= 1048576) {
+                return (bytes / 1048576).toFixed(2) + " MB";
+            }
+            return Math.round(bytes / 1024) + " KB";
+        },
+
+        async subirPdf() {
+            if (!this.archivoPdf || this.subiendoPdf) return;
+
+            const formData = new FormData();
+            formData.append("tipo", this.subirPdfTipo);
+            if (this.subirPdfTipo === "PCA") {
+                formData.append("cod_cliente", this.subirPdfCodCliente);
+            }
+            formData.append("archivo", this.archivoPdf);
+
+            this.subiendoPdf = true;
+            this.progresoSubida = 0;
+            this.errorPdf = "";
+
+            try {
+                const { data } = await axios.post(
+                    `${VITE_URL_APP}/api/planes-capacitacion/pdf/subir`,
+                    formData,
+                    {
+                        headers: {
+                            "Content-Type": "multipart/form-data",
+                            Accept: "application/json",
+                        },
+                        onUploadProgress: (evento) => {
+                            if (!evento.total) return;
+                            this.progresoSubida = Math.round(
+                                (evento.loaded * 100) / evento.total,
+                            );
+                        },
+                    },
+                );
+
+                if (!data?.success) {
+                    throw new Error(
+                        data?.message || "No se pudo guardar el PDF.",
+                    );
+                }
+
+                this.progresoSubida = 100;
+
+                await Swal.fire({
+                    icon: "success",
+                    title: "PDF actualizado",
+                    text: data.message || "El PDF se guardó correctamente.",
+                    timer: 1600,
+                    showConfirmButton: false,
+                });
+
+                const tipo = this.subirPdfTipo;
+                const codCliente = this.subirPdfCodCliente;
+
+                this.openSubirPdf = false;
+                this.archivoPdf = null;
+
+                if (tipo === "PCE") {
+                    await this.cargarInfoPce();
+                    await this.abrirPDF();
+                } else {
+                    this.selectedClientePCA = codCliente;
+                    this.openSeleccionCliente = true;
+                    await this.obtenerPDF_PCA();
+                }
+            } catch (e) {
+                console.error(e);
+                const mensaje =
+                    e?.response?.data?.message ||
+                    e?.message ||
+                    "No se pudo subir el PDF.";
+                Swal.fire({
+                    icon: "error",
+                    title: "Error al subir el PDF",
+                    text: mensaje,
+                });
+            } finally {
+                this.subiendoPdf = false;
+            }
+        },
+
+        async refrescarEstadoPdf(tipo, codCliente = "") {
+            if (tipo === "PCE") {
+                await this.cargarInfoPce();
+                this.pdfMeta = this.infoPdfPce;
+            } else {
+                if (
+                    !this.selectedClientePCA ||
+                    String(this.selectedClientePCA) === String(codCliente)
+                ) {
+                    this.selectedClientePCA = codCliente;
+                }
+                await this.cargarInfoPca();
+                this.pdfMeta = this.infoPdfPca;
+            }
+
+            const enModalSubida =
+                this.openSubirPdf &&
+                this.subirPdfTipo === tipo &&
+                String(this.subirPdfCodCliente) === String(codCliente);
+
+            if (enModalSubida) {
+                await this.cargarInfoSubida();
+                this.archivoPdf = null;
+                this.progresoSubida = 0;
+                this.errorPdf = "";
+            }
+
+            if (this.openHistorial) {
+                await this.cargarHistorial();
+            }
+        },
+
+        async eliminarPdf(tipo, codCliente = "", { cerrarVisor = false } = {}) {
+            const esPca = tipo === "PCA";
+            const nombre = esPca ? "este cliente" : "el plan PCE";
+
+            const confirmacion = await Swal.fire({
+                icon: "warning",
+                title: "¿Eliminar el PDF?",
+                html:
+                    `Se eliminará el PDF vigente de ${nombre}.<br>` +
+                    '<span style="font-size:12px;color:#8a8f9c">Las versiones anteriores del historial se conservan.</span>',
+                showCancelButton: true,
+                confirmButtonText: "Sí, eliminar",
+                cancelButtonText: "Cancelar",
+                confirmButtonColor: "#dc2626",
+                reverseButtons: true,
+                focusCancel: true,
+            });
+
+            if (!confirmacion.isConfirmed) return false;
+
+            this.eliminandoPdf = true;
+
+            try {
+                const params = { tipo };
+                if (esPca) params.cod_cliente = codCliente;
+
+                const { data } = await axios.delete(
+                    `${VITE_URL_APP}/api/planes-capacitacion/pdf/eliminar`,
+                    { params },
+                );
+
+                if (!data?.success) {
+                    throw new Error(
+                        data?.message || "No se pudo eliminar el PDF.",
+                    );
+                }
+
+                if (cerrarVisor) {
+                    if (this.pdfUrl && this.pdfUrl.startsWith("blob:")) {
+                        URL.revokeObjectURL(this.pdfUrl);
+                    }
+                    this.pdfUrl = "";
+                    this.open = false;
+                    this.pdfMeta = null;
+                }
+
+                await this.refrescarEstadoPdf(tipo, codCliente);
+
+                Swal.fire({
+                    icon: "success",
+                    title: "PDF eliminado",
+                    text: data.message || "El PDF se eliminó correctamente.",
+                    timer: 1500,
+                    showConfirmButton: false,
+                });
+
+                return true;
+            } catch (e) {
                 console.error(e);
                 Swal.fire({
                     icon: "error",
-                    title: "Error",
-                    text: "No se pudo obtener el PDF del plan.",
+                    title: "No se pudo eliminar",
+                    text:
+                        e?.response?.data?.message ||
+                        e?.message ||
+                        "Intente nuevamente.",
                 });
+                return false;
+            } finally {
+                this.eliminandoPdf = false;
             }
+        },
+
+        async eliminarPdfPce() {
+            await this.eliminarPdf("PCE", "");
+        },
+
+        async eliminarPdfPca() {
+            if (!this.selectedClientePCA) return;
+            await this.eliminarPdf("PCA", this.selectedClientePCA);
+        },
+
+        async eliminarPdfVisor() {
+            await this.eliminarPdf(this.pdfTipo, this.pdfCodCliente, {
+                cerrarVisor: true,
+            });
+        },
+
+        async eliminarPdfSubida() {
+            await this.eliminarPdf(this.subirPdfTipo, this.subirPdfCodCliente);
+        },
+
+        abrirSubirDesdeVisor() {
+            this.abrirSubirPdf(
+                this.pdfTipo,
+                this.pdfCodCliente,
+                this.pdfClienteNombre,
+            );
         },
 
         get sistemasUnicos() {
@@ -497,9 +669,11 @@ export default document.addEventListener("alpine:init", () => {
             this.paginaActual = 1;
         },
 
-        async abrirSeleccionCliente() {
+        async abrirSeleccionCliente(accion = "ver") {
             this.openSeleccionCliente = true;
+            this.pcaAccion = accion;
             this.selectedClientePCA = "";
+            this.infoPdfPca = null;
             if (this.clientesPCA.length === 0) {
                 this.loadingClientesPCA = true;
                 try {
@@ -518,97 +692,65 @@ export default document.addEventListener("alpine:init", () => {
 
         cerrarSeleccionCliente() {
             this.openSeleccionCliente = false;
+            this.pcaAccion = "ver";
             this.selectedClientePCA = "";
+            this.infoPdfPca = null;
         },
 
         async obtenerPDF_PCA() {
             const codLegacy = this.selectedClientePCA;
             if (!codLegacy) return;
 
-            // COSCO (código 10535): mostrar PDF estático en lugar de generarlo
-            if (String(codLegacy).trim() === "10535") {
-                const cliente = this.clientesPCA.find(
-                    (c) => String(c.cod_legacy) === String(codLegacy),
-                );
-                const nombreCliente = ((cliente ? cliente.descripcion : "") || "COSCO").toUpperCase();
+            const cliente = this.clientesPCA.find(
+                (c) => String(c.cod_legacy) === String(codLegacy),
+            );
+            const nombreCliente = (
+                (cliente ? cliente.descripcion : "") || codLegacy
+            ).toUpperCase();
 
-                this.pdfTitulo = `Plan de Capacitación Aliado | ${nombreCliente}`;
+            this.pdfTipo = "PCA";
+            this.pdfCodCliente = String(codLegacy);
+            this.pdfClienteNombre = nombreCliente;
+            this.pdfTitulo = `Plan de Capacitación Aliado | ${nombreCliente}`;
+            this.pdfDownloadNombre =
+                "Plan_Capacitacion_Aliado_" +
+                nombreCliente.replace(/\s+/g, "_") +
+                ".pdf";
+
+            await this.cargarInfoPca();
+            this.pdfMeta = this.infoPdfPca;
+
+            // 1) Cualquier cliente puede tener un PDF subido a la carpeta compartida.
+            const subido = await this.cargarPdfPlan(`pca/${codLegacy}`, {
+                cerrarSeleccion: false,
+                silencioso: true,
+            });
+
+            if (subido) {
+                this.openSeleccionCliente = false;
+                return;
+            }
+
+            // 2) Respaldo: PDFs estáticos históricos de COSCO y MLL2.
+            if (String(codLegacy).trim() === "10535") {
                 this.pdfDownloadNombre = "Plan_Capacitacion_Aliado_COSCO.pdf";
                 await this.cargarPdfPlan("pca-cosco");
                 return;
             }
 
             if (String(codLegacy).trim() === "36628") {
-                const cliente = this.clientesPCA.find(
-                    (c) => String(c.cod_legacy) === String(codLegacy),
-                );
-                const nombreCliente = (
-                    (cliente ? cliente.descripcion : "") || "MLL2"
-                ).toUpperCase();
-
-                this.pdfTitulo = `Plan de Capacitación Aliado | ${nombreCliente}`;
                 this.pdfDownloadNombre = "Plan_Capacitacion_Aliado_MLL2.pdf";
                 await this.cargarPdfPlan("pca-mll2");
                 return;
             }
 
+            // 3) Sin PDF subido: no se genera dinámicamente.
+            this.pcaAccion = "subir";
             Swal.fire({
-                title: "Generando PDF...",
-                allowOutsideClick: false,
-                didOpen: () => Swal.showLoading(),
+                icon: "warning",
+                title: "Plan no disponible",
+                text: "Aún no hay un PDF cargado para este cliente. Puede subirlo con el botón \"Subir PDF\".",
             });
-
-            try {
-                const { data } = await axios.get(
-                    `${VITE_URL_APP}/api/obtener-plan-pca-new/${codLegacy}`,
-                );
-
-                const cliente = this.clientesPCA.find(
-                    (c) => String(c.cod_legacy) === String(codLegacy),
-                );
-                const nombreCliente = (data.Cliente || (cliente ? cliente.descripcion : "") || "").toUpperCase();
-
-                if (!data.Cursos || data.Cursos.length === 0) {
-                    Swal.close();
-                    Swal.fire({
-                        icon: "warning",
-                        title: "Sin cursos",
-                        text: "No hay cursos programados para el cliente seleccionado en el año actual.",
-                    });
-                    return;
-                }
-
-                const periodo = `${data.Anio} - ${Number(data.Anio) + 1}`;
-
-                this.pdfTitulo =
-                    `Plan de Capacitación Aliado | ${nombreCliente} | ${periodo}`;
-                this.pdfDownloadNombre =
-                    "Plan_Capacitacion_Aliado_" +
-                    (nombreCliente ? nombreCliente.replace(/\s+/g, "_") + "_" : "") +
-                    data.Anio +
-                    ".pdf";
-
-                const doc = this.generarDocEstiloPCE(
-                    data,
-                    `PLAN DE CAPACITACIÓN ALIADO | ${nombreCliente} | ${periodo}`,
-                );
-
-                const blob = doc.output("blob");
-                if (this.pdfUrl && this.pdfUrl.startsWith("blob:")) URL.revokeObjectURL(this.pdfUrl);
-                this.pdfUrl = URL.createObjectURL(blob);
-
-                Swal.close();
-                this.openSeleccionCliente = false;
-                this.open = true;
-            } catch (e) {
-                Swal.close();
-                console.error(e);
-                Swal.fire({
-                    icon: "error",
-                    title: "Error",
-                    text: "No se pudo generar el PDF.",
-                });
-            }
         },
 
         async cargarPlanes() {

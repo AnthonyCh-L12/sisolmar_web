@@ -941,7 +941,30 @@ document.addEventListener("DOMContentLoaded", () => {
                             headerHozAlign: "center",
                             headerSort: false,
                             width: 165,
-                            formatter() {
+                            formatter(cell) {
+                                const esResponsable =
+                                    !!cell.getRow().getData().es_responsable;
+
+                                if (esResponsable) {
+                                    return `
+                                        <span style="
+                                            display:inline-flex;
+                                            align-items:center;
+                                            gap:6px;
+                                            padding:6px 12px;
+                                            border-radius:6px;
+                                            font-size:12px;
+                                            font-weight:600;
+                                            background:#eef2ff;
+                                            color:#4338ca;
+                                            border:1px solid #c7d2fe;
+                                        ">
+                                            <i class="ti ti-user-star" style="font-size:14px;"></i>
+                                            Responsable
+                                        </span>
+                                    `;
+                                }
+
                                 return `
                                     <button class="btn-desmatricular-participante" style="
                                         background: #fff;
@@ -970,6 +993,16 @@ document.addEventListener("DOMContentLoaded", () => {
                                 e.stopPropagation();
 
                                 const rowData = cell.getRow().getData();
+                                if (rowData.es_responsable) {
+                                    await Swal.fire({
+                                        icon: "info",
+                                        title: "Responsable del curso",
+                                        text: "El responsable del curso no puede ser desmatriculado.",
+                                        confirmButtonColor: "#6366f1",
+                                    });
+                                    return;
+                                }
+
                                 const nombre =
                                     rowData.nombre_completo ||
                                     "este participante";
@@ -1362,6 +1395,9 @@ document.addEventListener("DOMContentLoaded", () => {
                             ...p,
                             _matriculado: yaMatriculado,
                             _seleccionado: false,
+                            _esResponsable:
+                                String(p.codigo || p.dni || p.id) ===
+                                String(responsableCodigo),
                             _fecha_matricula: match
                                 ? match.fecha_matricula ||
                                   match.Fecha_Matricula ||
@@ -1502,6 +1538,9 @@ document.addEventListener("DOMContentLoaded", () => {
                                     formatter(cell) {
                                         const val = cell.getValue();
                                         const rowData = cell.getRow().getData();
+                                        if (rowData._esResponsable) {
+                                            return `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;background:#eef2ff;color:#4338ca;white-space:nowrap;"><i class="ti ti-user-star" style="font-size:12px;"></i>Responsable</span>`;
+                                        }
                                         if (!val || !rowData._matriculado)
                                             return '<span style="color:#cbd5e1;">—</span>';
                                         const colors = {
@@ -1532,6 +1571,15 @@ document.addEventListener("DOMContentLoaded", () => {
                                     },
                                     cellClick(e, cell) {
                                         const rowData = cell.getRow().getData();
+                                        if (rowData._esResponsable) {
+                                            Swal.fire({
+                                                icon: "info",
+                                                title: "Responsable del curso",
+                                                text: "El responsable del curso no puede ser desmatriculado.",
+                                                confirmButtonText: "Entendido",
+                                            });
+                                            return;
+                                        }
                                         if (!rowData._matriculado) return;
                                         if (rowData._estado === "FINALIZADO") {
                                             Swal.fire({
@@ -2445,6 +2493,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 refrescarOpcionesFiltros();
 
+                // Preselecciona la sucursal configurada del curso (si existe en la lista)
+                const sucursalPref = claveFiltro(
+                    alpineComponent?.sucursalPreferida || "",
+                );
+                const selSucursalPref = document.getElementById(
+                    "slcFiltroSucursalNoMatriculado",
+                );
+                if (
+                    sucursalPref &&
+                    selSucursalPref &&
+                    [...selSucursalPref.options].some(
+                        (o) => o.value === sucursalPref,
+                    )
+                ) {
+                    selSucursalPref.value = sucursalPref;
+                    aplicarFiltros();
+                }
+
+                // Preselecciona el tipo de trabajador configurado en el curso
+                // ("Dirigido a"), si existe en la lista de pendientes.
+                const tipoPref = claveFiltro(
+                    alpineComponent?.tipoTrabajadorPreferido || "",
+                );
+                const selTipoPref = document.getElementById(
+                    "slcFiltroTipoNoMatriculado",
+                );
+                const tipoPrefOption = tipoPref
+                    ? [...(selTipoPref?.options || [])].find((o) =>
+                          claveFiltro(o.text).includes(tipoPref),
+                      )
+                    : null;
+                if (tipoPrefOption) {
+                    selTipoPref.value = tipoPrefOption.value;
+                    aplicarFiltros();
+                }
                 [
                     "slcFiltroCargoNoMatriculado",
                     "slcFiltroTipoNoMatriculado",
@@ -2651,5 +2734,257 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
 
+    function abrirModalPersonalConsulta(data) {
+        const modalEl = document.getElementById("modal-usuario-consulta");
+        if (!modalEl) return;
+
+        let alpineComponent = modalEl._x_dataStack?.[0];
+
+        // Fallback: si Alpine aún no expone el stack (o el componente se
+        // inicializó en otro scope), se obtiene vía Alpine.$data.
+        if (!alpineComponent?.mostrar && window.Alpine) {
+            try {
+                alpineComponent = window.Alpine.$data(modalEl);
+            } catch (e) {
+                alpineComponent = null;
+            }
+        }
+
+        if (alpineComponent?.mostrar) {
+            alpineComponent.mostrar(data);
+        } else {
+            console.warn(
+                "No se encontró el componente Alpine del modal de cursos por persona",
+            );
+        }
+    }
+
+    function initTablaPersonalConsulta() {
+        const table = new Tabulator("#tblPersonalConsulta", {
+            data: [],
+            layout: "fitColumns",
+            placeholder: "No se encontraron empleados",
+            pagination: "local",
+            paginationSize: 15,
+            paginationSizeSelector: [15, 25, 50],
+            paginationCounter: "rows",
+            locale: "es-es",
+            langs: { "es-es": esLocale },
+
+            rowFormatter(row) {
+                setRowHoverEffect(row, "rgba(59,130,246,.04)", "#3b82f6");
+            },
+
+            columns: [
+                {
+                    title: "Nombre Completo",
+                    field: "nombre_completo",
+                    minWidth: 250,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span style="font-size:13px; font-weight:600; color:#111827;">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Cargo",
+                    field: "cargo",
+                    minWidth: 200,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span class="text-xs text-gray-700">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Tipo de trabajador",
+                    field: "tipo_trabajador",
+                    width: 150,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span class="text-xs text-gray-600">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Sucursal",
+                    field: "sucursal",
+                    width: 140,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span class="text-xs text-blue-600/80">${cell.getValue() || "—"}</span>`;
+                    },
+                },
+                {
+                    title: "Cliente",
+                    field: "cliente",
+                    minWidth: 180,
+                    headerSort: true,
+                    formatter(cell) {
+                        return `<span class="text-xs text-green-700">${cell.getValue() || "SIN CLIENTE"}</span>`;
+                    },
+                },
+                {
+                    title: "Acción",
+                    headerSort: false,
+                    width: 100,
+                    hozAlign: "center",
+                    formatter() {
+                        return `
+                        <button class="px-2 py-1 rounded bg-primary/10 text-primary hover:bg-primary hover:text-white transition-colors text-xs font-medium">
+                            <i class="ti ti-eye"></i> Ver
+                        </button>
+                    `;
+                    },
+                },
+            ],
+        });
+
+        // En Tabulator v6 los callbacks de eventos NO se ejecutan cuando se
+        // pasan como opción del constructor (p. ej. `rowClick`). Hay que
+        // suscribirlos explícitamente con `table.on(...)`.
+        table.on("rowClick", (e, row) => {
+            abrirModalPersonalConsulta(row.getData());
+        });
+
+        window.tabulatorPersonalConsulta = table;
+
+        const aplicarFiltros = () => {
+            const sucursal =
+                document.getElementById("filtroSucursalConsultaPersonal")
+                    ?.value || "";
+            const tipo =
+                document.getElementById("filtroTipoConsultaPersonal")?.value ||
+                "";
+            const cargo =
+                document.getElementById("filtroCargoConsultaPersonal")?.value ||
+                "";
+            const cliente =
+                document.getElementById("filtroClienteConsultaPersonal")
+                    ?.value || "";
+
+            if (!sucursal && !tipo && !cargo && !cliente) {
+                table.clearFilter();
+                return;
+            }
+
+            table.setFilter((data) => {
+                if (sucursal && (data.sucursal || "") !== sucursal)
+                    return false;
+                if (tipo && (data.tipo_trabajador || "") !== tipo) return false;
+                if (cargo && (data.cargo || "") !== cargo) return false;
+                if (cliente) {
+                    const valor = (data.cliente || "").trim() || "Sin cliente";
+                    if (valor.toLowerCase() !== cliente.toLowerCase())
+                        return false;
+                }
+                return true;
+            });
+        };
+
+        [
+            "filtroSucursalConsultaPersonal",
+            "filtroTipoConsultaPersonal",
+            "filtroCargoConsultaPersonal",
+            "filtroClienteConsultaPersonal",
+        ].forEach((id) => {
+            document
+                .getElementById(id)
+                ?.addEventListener("change", aplicarFiltros);
+        });
+
+        document
+            .getElementById("btnLimpiarFiltrosConsultaPersonal")
+            ?.addEventListener("click", () => {
+                [
+                    "filtroSucursalConsultaPersonal",
+                    "filtroTipoConsultaPersonal",
+                    "filtroCargoConsultaPersonal",
+                    "filtroClienteConsultaPersonal",
+                ].forEach((id) => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = "";
+                });
+
+                const searchEl = document.getElementById(
+                    "searchPersonalConsulta",
+                );
+                let searchComp = searchEl?._x_dataStack?.[0];
+                if (!searchComp && searchEl && window.Alpine) {
+                    try {
+                        searchComp = window.Alpine.$data(searchEl);
+                    } catch (e) {
+                        searchComp = null;
+                    }
+                }
+                if (searchComp) {
+                    searchComp.query = "";
+                    searchComp.results = [];
+                    searchComp.open = false;
+                }
+
+                table.clearFilter();
+            });
+    }
+
+    function cargarPersonalConsulta() {
+        axios
+            .get(`${VITE_URL_APP}/api/obtener-personal`)
+            .then((res) => {
+                if (!res.data.success || !window.tabulatorPersonalConsulta)
+                    return;
+
+                const personal = res.data.personal || [];
+                const table = window.tabulatorPersonalConsulta;
+                table.setData(personal);
+
+                const unique = (field) => [
+                    ...new Set(
+                        personal
+                            .map((d) => (d[field] || "").trim())
+                            .filter(Boolean),
+                    ),
+                ].sort();
+
+                fillSelect(
+                    "filtroSucursalConsultaPersonal",
+                    unique("sucursal"),
+                    "Todas las sucursales",
+                );
+                fillSelect(
+                    "filtroTipoConsultaPersonal",
+                    unique("tipo_trabajador"),
+                    "Todos los tipos",
+                );
+                fillSelect(
+                    "filtroCargoConsultaPersonal",
+                    unique("cargo"),
+                    "Todos los cargos",
+                );
+                fillSelect(
+                    "filtroClienteConsultaPersonal",
+                    unique("cliente"),
+                    "Todos los clientes",
+                );
+
+                const selCliente = document.getElementById(
+                    "filtroClienteConsultaPersonal",
+                );
+                if (
+                    selCliente &&
+                    ![...selCliente.options].some(
+                        (o) => o.value === "Sin cliente",
+                    )
+                ) {
+                    const opt = document.createElement("option");
+                    opt.value = "Sin cliente";
+                    opt.textContent = "Sin cliente";
+                    selCliente.appendChild(opt);
+                }
+            })
+            .catch((err) =>
+                console.error("Error al cargar personal:", err),
+            );
+    }
+
     initTableCursos();
+    initTablaPersonalConsulta();
+    cargarPersonalConsulta();
 });

@@ -61,6 +61,17 @@ return [
             'root' => 'D:/Extranet_2024/sisolmar/DATA_SISOLMAR',
         ],
 
+        /*
+         * PDFs de planes de capacitación (PCE/PCA) en la carpeta compartida.
+         * Si la aplicación corre en el mismo servidor 192.168.10.5, se puede
+         * cambiar PLANES_PDF_ROOT a D:/Extranet_2024/planes_pdf en el .env.
+         */
+        'planes' => [
+            'driver' => 'local',
+            'root' => env('PLANES_PDF_ROOT', '\\\\192.168.10.5\\Extranet_2024\\planes_pdf'),
+            'throw' => true,
+        ],
+
     ],
 
     /*
