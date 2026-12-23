@@ -896,7 +896,18 @@ class DjController extends Controller
      
             
 
-            // 6. Formatear fechas para HTML inputs
+            // 6. ASIG_FAMI: se toma de la maestra PERSONAL (fuente de verdad) para que
+            //    el formulario sepa si el dato actual es 'SI' y pueda decidir si
+            //    corresponde preguntar por la desactivación de la asignación familiar.
+            $asigFamiActual = DB::selectOne(
+                'SELECT ASIG_FAMI FROM si_solm.dbo.PERSONAL WHERE CODI_PERS = ?',
+                [$codiPers]
+            );
+            $data['ASIG_FAMI'] = $asigFamiActual
+                ? mb_strtoupper(trim((string) ($asigFamiActual->ASIG_FAMI ?? '')), 'UTF-8')
+                : '';
+
+            // 7. Formatear fechas para HTML inputs
             $data = $this->formatDatesForInput($data);
             
 
@@ -5211,9 +5222,10 @@ private function migrarFamiliares_solo_nuevo($codiPers)
 
         $asigAnterior = mb_strtoupper(trim($asigAnterior), 'UTF-8');
         $decisionDesactivar = (string) ($data['desactivar_asignacion_familiar'] ?? '0') === '1';
-        if ($asigAnterior === 'SI' && $hijoMenorCumplio18) {
-            // La mayoría de edad ya no desactiva por sí sola la asignación.
-            // Solo se da de baja si el usuario confirma expresamente.
+        if ($asigAnterior === 'SI' && $asig === 'NO') {
+            // El dato actual (ASIG_FAMI='SI') entra en conflicto con el
+            // recálculo (ASIG_FAMI='NO'): solo se da de baja si el usuario
+            // confirma expresamente.
             $asig = $decisionDesactivar ? 'NO' : 'SI';
         }
         $data['ASIG_FAMI'] = $asig;
@@ -5228,7 +5240,7 @@ private function migrarFamiliares_solo_nuevo($codiPers)
 
         return [
             'valor' => $asig,
-            'desactivada_por_mayoria_edad' => $asigAnterior === 'SI' && $asig === 'NO' && $hijoMenorCumplio18,
+            'desactivada_por_mayoria_edad' => $asigAnterior === 'SI' && $asig === 'NO',
         ];
     }
 

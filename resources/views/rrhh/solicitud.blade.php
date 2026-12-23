@@ -10,7 +10,6 @@
 <div class="container-fluid px-4 pt-2 pb-4">
 
     {{-- PARAMETROS DE BUSQUEDA --}}
-        {{-- PARAMETROS DE BUSQUEDA --}}
     <div class="bg-white dark:bg-slate-800 rounded-lg shadow p-4 mb-4">
 
         <h4 class="text-base font-semibold mb-3">
@@ -74,7 +73,7 @@
                 </div>
 
                 {{-- TIPO CARGO --}}
-                <div>
+                <div id="filtroTipoCargo">
                     <label class="block text-sm font-medium mb-1">
                         Tipo Cargo
                     </label>
@@ -112,7 +111,7 @@
                 </div>
 
                 {{-- PERSONAL --}}
-                <div class="lg:col-span-2">
+                <div id="filtroPersonal" class="lg:col-span-2">
                     <label class="block text-sm font-medium mb-1">
                         Personal
                     </label>
@@ -141,7 +140,7 @@
                 </div>
 
                 {{-- BOTON BUSCAR --}}
-                <div class="flex items-end justify-end">
+                <div id="filtroBuscar" class="flex items-end justify-end">
 
                     <button type="submit"
                         class="w-full lg:w-auto px-5 py-2.5 rounded-md bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors">
@@ -217,20 +216,27 @@
                 
             <tbody>
                 @forelse($trabajadores as $indice => $trabajador)
-                    <!-- <tr class="hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer {{ (float)($trabajador->TOTAL_DIAS ?? 0) == 0 ? 'fila-sin-saldo' : '' }}"
-                        ondblclick="window.location.href='{{ route('rrhh.solicitud.detalle', $trabajador->VACA_CODIGO) }}'"
-                        title="Doble clic para ver el detalle de vacaciones"> -->
+                    @php
+                        $tienePendiente = !empty($pendientes[(string) $trabajador->VACA_CODIGO]);
+                        $sinSaldo = (float)($trabajador->TOTAL_DIAS ?? 0) == 0;
+                        $estiloFila = $tienePendiente
+                            ? 'background-color: #FEF08A !important;' // amarillo: hay cronograma en espera
+                            : ($sinSaldo ? 'background-color: #bbbbbb !important;' : '');
+                        $tituloFila = $tienePendiente
+                            ? 'Tiene cronograma(s) en espera de aprobación. Doble clic para ver el detalle.'
+                            : 'Doble clic para ver el detalle de vacaciones';
+                    @endphp
                     <tr class="hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
-                        style="{{ (float)($trabajador->TOTAL_DIAS ?? 0) == 0 ? 'background-color: #bbbbbb !important;' : '' }}"
+                        style="{{ $estiloFila }}"
                         ondblclick="window.location.href='{{ route('rrhh.solicitud.detalle', $trabajador->VACA_CODIGO) }}'"
-                        title="Doble clic para ver el detalle de vacaciones">
+                        title="{{ $tituloFila }}">
                         <td class="border px-3 py-2 text-center">
                             {{ $indice + 1 }}
                         </td>
 
                         <td class="border px-3 py-2 text-center">
                             {{ $trabajador->CODI_PERS }}
-                        </td>  
+                        </td>
 
                         <td class="border px-3 py-2 whitespace-nowrap">
                             {{ $trabajador->PERSONAL }}
@@ -270,7 +276,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="16" class="text-center py-6 text-gray-500">
+                        <td colspan="11" class="text-center py-6 text-gray-500">
                             No hay registros para mostrar.
                         </td>
                     </tr>
@@ -293,8 +299,12 @@
         const personal = document.getElementById('personal');
         const filtroMes = document.getElementById('filtro_mes');
         const filtroAnio = document.getElementById('filtro_anio');
+        const filtroTipoCargo = document.getElementById('filtroTipoCargo');
+        const filtroPersonal = document.getElementById('filtroPersonal');
         const formFiltros = document.getElementById('formFiltros');
         const modalCargando = document.getElementById('modalCargando');
+        const mesInput = formFiltros.querySelector('[name="mes"]');
+        const anioInput = formFiltros.querySelector('[name="anio"]');
         // Valores enviados por Laravel
         const tipoCargoSeleccionado = @json($tipoCargo);
         const personalSeleccionado = @json($personal);
@@ -317,14 +327,12 @@
                 })
                 .then(data => {
 
-                    tipoCargo.innerHTML = '<option value="T">TODOS</option>';
+                    tipoCargo.replaceChildren(new Option('TODOS', 'T'));
 
                     data.forEach(item => {
-                        tipoCargo.innerHTML += `
-                            <option value="${item.CODI_TIPO_CARG}">
-                                ${item.DESC_TIPO_CARG}
-                            </option>
-                        `;
+                        tipoCargo.appendChild(
+                            new Option(item.DESC_TIPO_CARG, item.CODI_TIPO_CARG)
+                        );
                     });
 
                     // RESTAURAR TIPO CARGO SELECCIONADO
@@ -369,14 +377,12 @@
         // MOSTRAR PERSONAL
         function cargarPersonal() {
 
-            personal.innerHTML = '<option value="T">TODOS</option>';
+            personal.replaceChildren(new Option('TODOS', 'T'));
 
             listaPersonal.forEach(item => {
-                personal.innerHTML += `
-                    <option value="${item.CODI_PERS}">
-                        ${item.CODI_PERS} - ${item.PERSONAL}
-                    </option>
-                `;
+                personal.appendChild(
+                    new Option(item.CODI_PERS + ' - ' + item.PERSONAL, item.CODI_PERS)
+                );
             });
 
             // CONSERVAR PERSONAL AL CARGAR LA PÁGINA
@@ -394,8 +400,17 @@
 
             const mostrar = personal.value === 'T';
 
-            filtroMes.style.visibility = mostrar ? 'visible' : 'hidden';
-            filtroAnio.style.visibility = mostrar ? 'visible' : 'hidden';
+            filtroMes.classList.toggle('hidden', !mostrar);
+            filtroAnio.classList.toggle('hidden', !mostrar);
+
+            // Al ocultar Periodo/Año, Tipo Cargo y Personal ocupan ese espacio.
+            filtroTipoCargo.classList.toggle('lg:col-span-2', !mostrar);
+
+            filtroPersonal.classList.toggle('lg:col-span-2', mostrar);
+            filtroPersonal.classList.toggle('lg:col-span-3', !mostrar);
+
+            mesInput.disabled = !mostrar;
+            anioInput.disabled = !mostrar;
         }
         function mostrarCargando() {
             modalCargando.classList.remove('hidden');

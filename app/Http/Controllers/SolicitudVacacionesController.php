@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use App\Services\AccesoSolicitudVacaciones;
 
 class SolicitudVacacionesController extends Controller
 {
@@ -38,6 +39,7 @@ public function index(Request $request)
     ");
 
     $trabajadores = [];
+    $pendientes = [];
 
     // Ejecutar solamente al presionar Buscar
     if ($request->input('buscar') == '1') {
@@ -47,26 +49,58 @@ public function index(Request $request)
             'sucursal'   => 'required|string|max:2',
             'tipo_cargo' => 'required|string|max:2',
             'personal'   => 'required|string|max:5',
-            'mes'        => 'required|integer|between:0,12',
-            'anio'       => 'required|integer|min:0|max:9999',
+            'mes'        => 'nullable|integer|between:0,12',
+            'anio'       => 'nullable|integer|min:0|max:9999',
         ]);
 
         // Si selecciona un trabajador, consultar todos sus periodos
         $anioConsulta = ($personal == 'T') ? $anio : 0;
         $mesConsulta = ($personal == 'T') ? $mes : 0;
 
+        // El SP ahora recibe @CODI_CARG para aplicar el vínculo con CARGOS_ACCESO_TIPO
+        $codiCarg = app(AccesoSolicitudVacaciones::class)->codigoCargoDelUsuario() ?? 'T';
+
         $trabajadores = DB::select(
-            'EXEC si_solm.dbo.USP_LISTA_SOLICITUDES_VACACIONES_WEB ?, ?, ?, ?, ?, ?',
+            'EXEC si_solm.dbo.USP_LISTA_SOLICITUDES_VACACIONES_WEB ?, ?, ?, ?, ?, ?, ?',
             [
                 $empresa,
                 $sucursal,
                 $tipoCargo,
                 $personal,
                 $anioConsulta,
-                $mesConsulta
+                $mesConsulta,
+                $codiCarg
             ]
         );
+
+        // Marcar solicitudes que tienen al menos un cronograma en espera (detalle pendiente)
+        if (!empty($trabajadores)) {
+            $codigos = array_values(array_unique(array_filter(array_map(function ($trabajador) {
+                return $trabajador->VACA_CODIGO ?? null;
+            }, $trabajadores))));
+
+            if (!empty($codigos)) {
+                $estadoPendiente = (int) config('solicitud_vacaciones.popup.estado_pendiente', 0);
+                $placeholders = implode(', ', array_fill(0, count($codigos), '?'));
+
+                $filasPendientes = DB::select("
+                    SELECT VACA_CODIGO
+                    FROM si_solm.dbo.VACACIONES_CRONOGRAMA WITH(NOLOCK)
+                    WHERE VACR_VIGENCIA = 1
+                      AND VACR_ESTADO = ?
+                      AND VACA_CODIGO IN ({$placeholders})
+                    GROUP BY VACA_CODIGO
+                ", array_merge([$estadoPendiente], $codigos));
+
+                foreach ($filasPendientes as $filaPendiente) {
+                    $pendientes[(string) $filaPendiente->VACA_CODIGO] = true;
+                }
+            }
+        }
     }
+
+    // Guardar URL del listado para que "Regresar" desde el detalle vuelva en 1 clic
+    session(['solicitud_vacaciones_list_url' => $request->fullUrl()]);
 
     return view('rrhh.Solicitud', compact(
         'trabajadores',
@@ -77,11 +111,32 @@ public function index(Request $request)
         'tipoCargo',
         'personal',
         'mes',
-        'anio'
+        'anio',
+        'pendientes'
     ));
 }
 public function getTiposCargoVacaciones()
 {
+    $tiposEnlazados = app(AccesoSolicitudVacaciones::class)->tiposCargoEnlazadosDelUsuario();
+
+    if (!empty($tiposEnlazados)) {
+        // Solo los tipos de cargo enlazados en CARGOS_ACCESO_TIPO
+        // para el cargo del usuario autenticado.
+        $placeholders = implode(', ', array_fill(0, count($tiposEnlazados), '?'));
+        $cargos = DB::select("
+            SELECT DISTINCT TC.CODI_TIPO_CARG, TC.DESC_TIPO_CARG
+            FROM [si_solm].[dbo].[CARGOS_ACCESO_TIPO] CAT
+            INNER JOIN si_solm.dbo.TIPO_CARGO TC
+                ON TC.CODI_TIPO_CARG = CAT.CODI_TIPO_CARG
+            WHERE CAT.VIGENCIA = 'SI'
+              AND TC.TIPO_TRAB = 'AD'
+              AND CAT.CODI_TIPO_CARG IN ({$placeholders})
+            ORDER BY TC.DESC_TIPO_CARG
+        ", $tiposEnlazados);
+
+        return response()->json($cargos);
+    }
+
     $cargos = DB::select("
         SELECT
             CODI_TIPO_CARG,
@@ -100,6 +155,28 @@ public function getTiposCargoVacaciones()
     $sucursal = $request->input('sucursal', 'T');
     $tipoCargo = $request->input('tipo_cargo', 'T');
 
+    $excluidos = array_values(array_filter(array_map(
+        'strval',
+        (array) config('solicitud_vacaciones.excluir_personal', [])
+    )));
+
+    $condicionExcluidos = empty($excluidos)
+        ? '1 = 1'
+        : 'P.CODI_PERS NOT IN (' . implode(', ', array_fill(0, count($excluidos), '?')) . ')';
+
+    // Si el usuario tiene un cargo enlazado en CARGOS_ACCESO_TIPO,
+    // solo se muestran los tipos de cargo enlazados a su cargo.
+    $tiposEnlazados = app(AccesoSolicitudVacaciones::class)->tiposCargoEnlazadosDelUsuario();
+
+    $condicionVinculo = '1 = 1';
+    $vinculoParams = [];
+    $vinculoPlaceholders = '';
+    if (!empty($tiposEnlazados)) {
+        $vinculoPlaceholders = implode(', ', array_fill(0, count($tiposEnlazados), '?'));
+        $condicionVinculo = 'TC.CODI_TIPO_CARG IN (' . $vinculoPlaceholders . ')';
+        $vinculoParams = $tiposEnlazados;
+    }
+
     $personal = DB::select("
         SELECT
             P.CODI_PERS,
@@ -115,21 +192,19 @@ public function getTiposCargoVacaciones()
         INNER JOIN si_solm.dbo.TIPO_CARGO TC WITH(NOLOCK)
             ON TC.CODI_TIPO_CARG = G.TIPO_CARG
         WHERE P.PERS_TIPOTRAB = '05'
-          AND P.CODI_PERS NOT IN (
-              '00836', '05793', '04931', '03688', '00966',
-              '07165', '13208', '15658', '14419', '14215'
-          )
+          AND {$condicionExcluidos}
           AND P.PERS_VIGENCIA = 'SI'
           AND (P.EMPR_CODIGO = ? OR ? = 'T')
           AND (P.SUCU_CODIGO = ? OR ? = 'T')
           AND TC.TIPO_TRAB = 'AD'
           AND (? = 'T' OR TC.CODI_TIPO_CARG = ?)
+          AND {$condicionVinculo}
         ORDER BY P.APEL_1, P.APEL_2, P.NOMB_1
-    ", [
-        $empresa, $empresa,
-        $sucursal, $sucursal,
-        $tipoCargo, $tipoCargo
-    ]);
+    ", array_merge(
+        $excluidos,
+        [$empresa, $empresa, $sucursal, $sucursal, $tipoCargo, $tipoCargo],
+        $vinculoParams
+    ));
 
     return response()->json($personal);
     }
@@ -303,6 +378,13 @@ public function getTiposCargoVacaciones()
                 $procesados[] = [
                     'codigo' => $fila->VACR_CODIGO,
                     'dias'   => $diasDescuento
+                ];
+            }
+
+            if (count($procesados) === 0) {
+                return [
+                    'error' => true,
+                    'mensaje' => 'No hay cronogramas pendientes de iniciar entre los seleccionados.'
                 ];
             }
 

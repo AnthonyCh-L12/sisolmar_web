@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Auth;
 
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use App\Models\User;
 use App\Models\Permisos;
 
@@ -53,6 +54,10 @@ class AuthenticatedSessionController extends Controller
 
             // Pop-ups de notificaciones: se muestran una vez por login
             session()->forget('notif_popups_ya_mostrados');
+
+            // Token propio del popup de vacaciones: cambia en cada ingreso para
+            // que vuelva a evaluarse aunque el navegador conserve sessionStorage.
+            session(['popup_vacaciones_login_token' => Str::uuid()->toString()]);
 
             $usuariosSoloReportePersonal = config('report_access.personal_only_users', []);
             if (in_array(mb_strtolower((string) $user->usuario), $usuariosSoloReportePersonal, true)) {

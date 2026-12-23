@@ -64,6 +64,7 @@
         ">
     </div>
 
+    @include('layouts.shared.partials.solicitudes_vacaciones_popup')
 
     @include('layouts.shared.footer-scripts')
 

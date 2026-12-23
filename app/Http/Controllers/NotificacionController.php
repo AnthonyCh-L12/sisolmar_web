@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Mail\AlertaCaducidadMail;
 use Illuminate\Http\Request;
 use App\Models\NotificacionModel;
+use App\Services\AccesoSolicitudVacaciones;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -209,6 +210,31 @@ public function getDemandasAdmin()
         $archivadas = NotificacionModel::archivarDemanda($id);
 
         return response()->json(['success' => true, 'archivadas' => $archivadas]);
+    }
+
+    /**
+     * Popup de solicitudes de vacaciones en espera.
+     * Solo para usuarios autorizados; los datos se restringen al
+     * vínculo del cargo del usuario (CARGOS_ACCESO_TIPO).
+     */
+    public function vacacionesPendientes()
+    {
+        if (! app(AccesoSolicitudVacaciones::class)->usuarioAutorizado()) {
+            return response()->json(['success' => true, 'total' => 0, 'data' => []]);
+        }
+
+        $tiposEnlazados = app(AccesoSolicitudVacaciones::class)->tiposCargoEnlazadosDelUsuario();
+
+        $data = NotificacionModel::vacacionesPendientes(
+            (int) config('solicitud_vacaciones.popup.limite', 50),
+            $tiposEnlazados
+        );
+
+        return response()->json([
+            'success' => true,
+            'total'   => count($data),
+            'data'    => $data,
+        ]);
     }
 
 }

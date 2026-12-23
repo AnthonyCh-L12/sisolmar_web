@@ -302,5 +302,56 @@ public static function obtenerDemandasNuevas()
             ]);
     }
 
+    /**
+     * Solicitudes de vacaciones pendientes de procesar (cronogramas en espera).
+     */
+    public static function vacacionesPendientes(int $limite = 50, array $tiposPermitidos = []): array
+    {
+        $limite = max(1, min(200, $limite));
+        $estado = (int) config('solicitud_vacaciones.popup.estado_pendiente', 0);
+
+        // Si se indicaron tipos permitidos (vínculo CARGOS_ACCESO_TIPO),
+        // se restringen los resultados a esos tipos de cargo.
+        $condicionVinculo = '1 = 1';
+        $vinculoParams = [];
+        if (!empty($tiposPermitidos)) {
+            $placeholders = implode(', ', array_fill(0, count($tiposPermitidos), '?'));
+            $condicionVinculo = "TC.CODI_TIPO_CARG IN ({$placeholders})";
+            $vinculoParams = $tiposPermitidos;
+        }
+
+        return DB::select("
+            SELECT TOP ({$limite})
+                V.VACA_CODIGO,
+                V.CODI_PERS,
+                LTRIM(RTRIM(
+                    RTRIM(P.APEL_1) + ' ' +
+                    RTRIM(P.APEL_2) + ' ' +
+                    RTRIM(P.NOMB_1) + ' ' +
+                    ISNULL(P.NOMB_2, '')
+                )) AS PERSONAL,
+                VC.VACR_CODIGO,
+                VC.VACR_FEC_INI,
+                VC.VACR_FEC_FIN,
+                DATEDIFF(DAY, VC.VACR_FEC_INI, VC.VACR_FEC_FIN) + 1 AS DIAS
+            FROM si_solm.dbo.VACACIONES_CRONOGRAMA VC WITH(NOLOCK)
+            INNER JOIN si_solm.dbo.VACACIONES V WITH(NOLOCK)
+                ON V.VACA_CODIGO = VC.VACA_CODIGO
+            INNER JOIN si_solm.dbo.PERSONAL P WITH(NOLOCK)
+                ON P.CODI_PERS = V.CODI_PERS
+            INNER JOIN si_solm.dbo.CARGOS G WITH(NOLOCK)
+                ON G.CODI_CARG = P.CODI_CARG
+            INNER JOIN si_solm.dbo.TIPO_CARGO TC WITH(NOLOCK)
+                ON TC.CODI_TIPO_CARG = G.TIPO_CARG
+            WHERE VC.VACR_ESTADO = ?
+              AND VC.VACR_VIGENCIA = 1
+              AND V.VACA_ANIO = YEAR(GETDATE())
+              AND P.PERS_TIPOTRAB = '05'
+              AND TC.TIPO_TRAB = 'AD'
+              AND {$condicionVinculo}
+            ORDER BY VC.VACR_FEC_INI, VC.VACR_CODIGO
+        ", array_merge([$estado], $vinculoParams));
+    }
+
 }
 

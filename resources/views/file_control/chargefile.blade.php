@@ -265,7 +265,7 @@
                     </button>
                     <button type="button" id="btn-modificar-folio"
                             class="hidden px-3 py-1.5 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors">
-                        Modificar
+                        Editar
                     </button>
                     <button type="button" id="btn-cerrar-modal-agregar-folio" class="text-gray-500 hover:text-gray-700 transition-colors"
                             data-hs-overlay="#modal-agregar-folio" aria-label="Cerrar">
@@ -328,11 +328,11 @@
                         </div>
                         <div>
                             <label for="certificado-fecha-emision" class="block text-xs font-medium text-gray-700 mb-1">Fecha de emisión</label>
-                            <input id="certificado-fecha-emision" type="date" class="form-input w-full">
+                            <input id="certificado-fecha-emision" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input">
                         </div>
                         <div>
-                            <label for="certificado-fecha-caducidad" class="block text-xs font-medium text-gray-700 mb-1">Fecha de caducidad</label>
-                            <input id="certificado-fecha-caducidad" type="date" class="form-input w-full">
+                            <label for="certificado-fecha-caducidad" class="block text-xs font-medium text-gray-700 mb-1">Fecha de caducidad <span id="certificado-caducidad-ayuda" class="text-slate-400"></span></label>
+                            <input id="certificado-fecha-caducidad" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input">
                         </div>
                         <div id="certificado-apto-container" class="md:col-span-2">
                             <span class="block text-xs font-medium text-gray-700 mb-2">Apto</span>
@@ -412,10 +412,10 @@
                                 </select>
                             </div>
                         </div>
-                        <div><label for="covid-dosis-1" class="block text-xs font-medium text-gray-700 mb-1">Primera dosis</label><input id="covid-dosis-1" type="date" class="form-input w-full"></div>
-                        <div><label for="covid-dosis-3" class="block text-xs font-medium text-gray-700 mb-1">Tercera dosis</label><input id="covid-dosis-3" type="date" class="form-input w-full"></div>
-                        <div><label for="covid-dosis-2" class="block text-xs font-medium text-gray-700 mb-1">Segunda dosis</label><input id="covid-dosis-2" type="date" class="form-input w-full"></div>
-                        <div><label for="covid-dosis-4" class="block text-xs font-medium text-gray-700 mb-1">Cuarta dosis</label><input id="covid-dosis-4" type="date" class="form-input w-full"></div>
+                        <div><label for="covid-dosis-1" class="block text-xs font-medium text-gray-700 mb-1">Primera dosis</label><input id="covid-dosis-1" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input"></div>
+                        <div><label for="covid-dosis-3" class="block text-xs font-medium text-gray-700 mb-1">Tercera dosis</label><input id="covid-dosis-3" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input"></div>
+                        <div><label for="covid-dosis-2" class="block text-xs font-medium text-gray-700 mb-1">Segunda dosis</label><input id="covid-dosis-2" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input"></div>
+                        <div><label for="covid-dosis-4" class="block text-xs font-medium text-gray-700 mb-1">Cuarta dosis</label><input id="covid-dosis-4" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input"></div>
                         <div class="md:col-span-2">
                             <span class="block text-xs font-medium text-gray-700 mb-2">Apto</span>
                             <div class="flex gap-6">
@@ -441,7 +441,7 @@
                 <fieldset class="border border-gray-300 p-3">
                     <legend id="dom-legend" class="px-1 text-xs font-bold uppercase text-gray-700">Verificación domiciliaria</legend>
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-                        <div><label for="dom-fecha" class="block text-xs font-medium text-gray-700 mb-1">Fecha</label><input id="dom-fecha" type="date" class="form-input w-full"></div>
+                        <div><label for="dom-fecha" class="block text-xs font-medium text-gray-700 mb-1">Fecha</label><input id="dom-fecha" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input"></div>
                     </div>
                 </fieldset>
                 <fieldset class="border border-gray-300 p-3">
@@ -541,7 +541,7 @@
                 <fieldset class="border border-gray-300 p-3">
                     <legend id="evaluacion-legend" class="px-1 text-xs font-bold uppercase text-gray-700">Evaluación del postulante</legend>
                     <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-                        <div><label for="evaluacion-fecha" class="mb-1 block text-xs font-medium text-gray-700">Fecha</label><input id="evaluacion-fecha" type="date" class="form-input w-full"></div>
+                        <div><label for="evaluacion-fecha" class="mb-1 block text-xs font-medium text-gray-700">Fecha</label><input id="evaluacion-fecha" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input"></div>
                     </div>
                 </fieldset>
                 <fieldset class="border border-gray-300 p-3">
@@ -610,6 +610,52 @@
                     </div>
                 </fieldset>
             </div>
+            <div id="formulario-fotocontrol" class="hidden flex-1 min-h-0 px-5 py-4 space-y-4 overflow-y-scroll">
+                <fieldset class="border border-gray-300 p-4">
+                    <legend class="px-1 text-xs font-bold uppercase text-gray-700">Fotocontrol</legend>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div class="md:col-span-2">
+                            <label for="fotocontrol-nombre-personal" class="block text-xs font-medium text-gray-700 mb-1">Nombres y apellidos</label>
+                            <input id="fotocontrol-nombre-personal" type="text" readonly class="form-input w-full bg-gray-50">
+                        </div>
+                        <div>
+                            <label for="fotocontrol-documento-personal" class="block text-xs font-medium text-gray-700 mb-1">Documento de identidad</label>
+                            <input id="fotocontrol-documento-personal" type="text" readonly class="form-input w-full bg-gray-50">
+                        </div>
+                        <div>
+                            <label for="fotocontrol-folio-nombre" class="block text-xs font-medium text-gray-700 mb-1">Fotocontrol</label>
+                            <input id="fotocontrol-folio-nombre" type="text" readonly class="form-input w-full bg-gray-50">
+                        </div>
+                        <div class="md:col-span-2">
+                            <span id="fotocontrol-estado-caducidad" class="block text-xs font-bold uppercase text-gray-700"></span>
+                        </div>
+                        <div>
+                            <label for="fotocontrol-fecha-emision" class="block text-xs font-medium text-gray-700 mb-1">Fecha inscripción</label>
+                            <input id="fotocontrol-fecha-emision" type="date" class="form-input w-full fotocontrol-fecha-input">
+                        </div>
+                        <div>
+                            <label for="fotocontrol-fecha-caducidad" class="block text-xs font-medium text-gray-700 mb-1">Fecha caducidad</label>
+                            <input id="fotocontrol-fecha-caducidad" type="text" readonly class="form-input w-full bg-gray-50">
+                        </div>
+                        <div>
+                            <label for="fotocontrol-frente" class="block text-xs font-medium text-gray-700 mb-1">Frente (parte delantera)</label>
+                            <input id="fotocontrol-frente" name="fotocontrol-frente" type="file" accept="image/*" class="form-input w-full bg-gray-50">
+                        </div>
+                        <div>
+                            <label for="fotocontrol-dorso" class="block text-xs font-medium text-gray-700 mb-1">Dorso (parte trasera)</label>
+                            <input id="fotocontrol-dorso" name="fotocontrol-dorso" type="file" accept="image/*" class="form-input w-full bg-gray-50">
+                        </div>
+                        <div>
+                            <label for="fotocontrol-usuario-registro" class="block text-xs font-medium text-gray-700 mb-1">Usuario registro</label>
+                            <input id="fotocontrol-usuario-registro" type="text" readonly class="form-input w-full bg-gray-50">
+                        </div>
+                        <div>
+                            <label for="fotocontrol-fecha-registro" class="block text-xs font-medium text-gray-700 mb-1">Fecha registro</label>
+                            <input id="fotocontrol-fecha-registro" type="text" readonly class="form-input w-full bg-gray-50">
+                        </div>
+                    </div>
+                </fieldset>
+            </div>
             <div id="formulario-cul" class="hidden flex-1 min-h-0 px-5 py-4 space-y-4 overflow-y-scroll">
                 <fieldset class="border border-gray-300 p-4">
                     <legend id="formulario-cul-legend" class="px-1 text-xs font-bold uppercase text-gray-700">Datos del certificado</legend>
@@ -646,11 +692,11 @@
                         </div>
                         <div>
                             <label for="cul-fecha-emision" class="block text-xs font-medium text-gray-700 mb-1">Fecha de emisión</label>
-                            <input id="cul-fecha-emision" type="date" class="form-input w-full">
+                            <input id="cul-fecha-emision" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input">
                         </div>
                         <div>
-                            <label for="cul-fecha-caducidad" class="block text-xs font-medium text-gray-700 mb-1">Fecha de caducidad</label>
-                            <input id="cul-fecha-caducidad" type="date" class="form-input w-full">
+                            <label for="cul-fecha-caducidad" class="block text-xs font-medium text-gray-700 mb-1">Fecha de caducidad <span class="text-slate-400">(automática: +3 meses)</span></label>
+                            <input id="cul-fecha-caducidad" type="text" placeholder="DD/MM/AAAA" class="form-input w-full bg-slate-100 cursor-not-allowed" readonly tabindex="-1">
                         </div>
                         <div class="md:col-span-2">
                             <span class="block text-xs font-medium text-gray-700 mb-2">Sin Observaciones</span>
@@ -714,11 +760,11 @@
                         </div>
                         <div>
                             <label for="antecedentes-fecha-emision" class="block text-xs font-medium text-gray-700 mb-1">Fecha de emisión</label>
-                            <input id="antecedentes-fecha-emision" type="date" class="form-input w-full">
+                            <input id="antecedentes-fecha-emision" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input">
                         </div>
                         <div>
                             <label for="antecedentes-fecha-caducidad" class="block text-xs font-medium text-gray-700 mb-1">Fecha de caducidad</label>
-                            <input id="antecedentes-fecha-caducidad" type="date" class="form-input w-full">
+                            <input id="antecedentes-fecha-caducidad" type="text" placeholder="DD/MM/AAAA" class="form-input w-full folio-fecha-input">
                         </div>
                         <div class="md:col-span-2">
                             <span class="block text-xs font-medium text-gray-700 mb-2">Registra antecedentes</span>
@@ -847,6 +893,8 @@
             </div>
             <div class="flex shrink-0 justify-end gap-2 px-5 py-3 border-t border-gray-200">
                 <button type="button" id="btn-cancelar-agregar-folio" class="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Cancelar</button>
+                <button type="button" id="btn-guardar-folio-formulario" class="hidden rounded-md bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90">Guardar</button>
+                <button type="button" id="btn-actualizar-folio-formulario" class="hidden rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Actualizar</button>
             </div>
         </div>
     </div>

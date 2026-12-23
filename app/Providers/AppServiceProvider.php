@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Services\AccesoSolicitudVacaciones;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Database\Connectors\SqlServerConnector;
 use PDO;
@@ -28,6 +29,10 @@ class AppServiceProvider extends ServiceProvider
             
             return $connector;
         });
+
+        // Una sola resolución por request: el middleware, el menú y el popup
+        // consultan el mismo resultado sin repetir las consultas a la BD.
+        $this->app->singleton(AccesoSolicitudVacaciones::class);
     }
 
     /**

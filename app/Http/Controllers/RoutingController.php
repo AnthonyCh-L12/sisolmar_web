@@ -11,6 +11,7 @@ use App\Http\Controllers\ReporteController;
 use App\Http\Controllers\UsuarioController;
 use App\Http\Controllers\ActualizacionesDjController;
 use App\Http\Controllers\SolicitudVacacionesController;
+use App\Services\AccesoSolicitudVacaciones;
 
 class RoutingController extends Controller
 {
@@ -30,6 +31,11 @@ class RoutingController extends Controller
 
     private function tienePermiso(string $vista): bool
     {
+        // El módulo de solicitudes de vacaciones es exclusivo de GERENCIA (TIPO_CARG 05).
+        if ($vista === 'rrhh.Solicitud') {
+            return app(AccesoSolicitudVacaciones::class)->usuarioAutorizado();
+        }
+
         // El rol 1 (o el que sea admin) pasa siempre — ajustá el valor si es distinto
         if (Auth::user()?->tipo_rol == 1) {
             return true;

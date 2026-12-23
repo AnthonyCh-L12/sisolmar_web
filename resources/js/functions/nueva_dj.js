@@ -19,6 +19,7 @@ import Swal from 'sweetalert2';
     // ── Estado de recontratación ─────────────────────────────
     let modoRecontratacion = false;
     let codiPersRecontratacion = null;
+    let asigFamiActual = null;   // ← ASIG_FAMI actual (SI/NO) para decidir diálogo de asignación
 
     const nombre1 = $('ndj_nombre1');
     const nombre2 = $('ndj_nombre2');
@@ -435,6 +436,12 @@ import Swal from 'sweetalert2';
             const data      = json.data      || {};
             const familiares = json.familiares || {};
 
+            if (data.ASIG_FAMI !== undefined && data.ASIG_FAMI !== null) {
+                asigFamiActual = String(data.ASIG_FAMI).trim().toUpperCase();
+            } else {
+                asigFamiActual = null;
+            }
+
             ndj_setVal('ndj_cod_postulante',       data.CODI_PERS            || '');
             ndj_setVal('ndj_tipo_documento',        data.CODI_TIPO_DOCU?.trim() || '0034');
             ndj_setVal('ndj_nro_documento',         data.NRO_DOCU_IDEN?.trim() || '');
@@ -850,6 +857,7 @@ import Swal from 'sweetalert2';
     // ============================================================
     function ndj_reset() {
         $('formNuevaDJ')?.reset();
+        asigFamiActual = null;
         ndj_limpiarEstadoEdad();
         desactivarModoRecontratacion();
         dniValido = false; coincidenciasValidadas = false; hayCoincidencias = false;
@@ -1880,17 +1888,39 @@ import Swal from 'sweetalert2';
 
         let desactivarAsignacionFamiliar = false;
         let mantenerAsignacionFamiliar = false;
-        const hijosQueCumplieronMayorEdad = modoRecontratacion
-            ? ndj_filasHijos().filter(fila =>
-                fila.querySelector('select[name="ndj_parentesco[]"]')?.value?.trim().toUpperCase() === 'HIJO MENOR DE EDAD'
-                && ndj_edadDesdeFecha(fila.querySelector('input[name="ndj_fechaNacimiento[]"]')?.value) >= 18
-            )
-            : [];
-        if (hijosQueCumplieronMayorEdad.length) {
+        const hijosNdj = modoRecontratacion ? ndj_filasHijos() : [];
+        const hayHijoMenorNdj = hijosNdj.some(fila =>
+            ndj_edadDesdeFecha(fila.querySelector('input[name="ndj_fechaNacimiento[]"]')?.value) !== null
+            && ndj_edadDesdeFecha(fila.querySelector('input[name="ndj_fechaNacimiento[]"]')?.value) < 18
+        );
+        const hijosMayorEdadNdj = hijosNdj.filter(fila => {
+            const edad = ndj_edadDesdeFecha(fila.querySelector('input[name="ndj_fechaNacimiento[]"]')?.value);
+            return edad !== null && edad >= 18;
+        });
+        const hijosInconsistentesNdj = hijosMayorEdadNdj.filter(fila => {
+            const parentesco = (fila.querySelector('select[name="ndj_parentesco[]"]')?.value || '').trim().toUpperCase();
+            return parentesco === 'HIJO MENOR DE EDAD';
+        });
+
+        // Aviso previo: dato dice "HIJO MENOR DE EDAD" pero ya cumplió 18.
+        // Se detiene el guardado para que el usuario corrija la relación.
+        if (hijosInconsistentesNdj.length) {
+            await Swal.fire({
+                icon: 'warning',
+                title: 'Hijo con mayoría de edad',
+                text: 'Uno o más hijos cumplen la mayoría de edad. Corrija el dato cambiando la relación a "HIJO MAYOR DE EDAD" y luego vuelva a guardar.',
+                confirmButtonText: 'Entendido',
+                allowOutsideClick: false,
+                allowEscapeKey: false,
+            });
+            return;
+        }
+
+        if (asigFamiActual === 'SI' && !hayHijoMenorNdj && hijosMayorEdadNdj.length) {
             const decision = await Swal.fire({
                 icon: 'warning',
-                title: 'El hijo ya cumplió la mayoría de edad',
-                text: '¿Desactivar asignación familiar?',
+                title: 'Asignación familiar',
+                text: 'Todos los hijos registrados son mayores de edad. ¿Desactivar asignación familiar?',
                 showDenyButton: true,
                 confirmButtonText: 'Sí',
                 denyButtonText: 'No',
@@ -1900,13 +1930,15 @@ import Swal from 'sweetalert2';
             desactivarAsignacionFamiliar = decision.isConfirmed;
             mantenerAsignacionFamiliar = decision.isDenied;
             if (mantenerAsignacionFamiliar) {
-                for (const fila of hijosQueCumplieronMayorEdad) {
+                // Solo se exige DNI para el caso inconsistente:
+                // dato "HIJO MENOR DE EDAD" pero edad >= 18.
+                for (const fila of hijosInconsistentesNdj) {
                     const st = ndj_estadoDniHijo(fila);
                     if (!st.anverso || !st.reverso) {
                         await Swal.fire({
                             icon: 'warning',
                             title: 'DNI del hijo obligatorio',
-                            text: 'Para conservar la asignación familiar, vuelva a subir el anverso y el reverso del DNI de cada hijo mayor de edad.',
+                            text: 'Para conservar la asignación familiar, vuelva a subir el anverso y el reverso del DNI del hijo que aparece como "HIJO MENOR DE EDAD".',
                             confirmButtonText: 'Entendido',
                         });
                         ndj_abrirModalDniHijos(fila);

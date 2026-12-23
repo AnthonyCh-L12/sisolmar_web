@@ -34,7 +34,235 @@ class FileControl extends Model
 
     public static function getDocsXPersona($codPersonal = '1', $usuario = '0')
     {
-        return DB::select('EXEC dbo.folios_por_personal_jhordan ?, ?', [$codPersonal, $usuario]);
+        $documentos = DB::select('EXEC dbo.folios_por_personal_jhordan ?, ?', [$codPersonal, $usuario]);
+
+        $documentos = self::agregarDjXPersona($documentos, $codPersonal, $usuario);
+
+        try {
+            $documentos = self::agregarFotocontrolXPersona($documentos, $codPersonal);
+        } catch (\Exception $e) {
+            \Log::error('Error en agregarFotocontrolXPersona: ' . $e->getMessage());
+        }
+
+        return $documentos;
+    }
+
+    /**
+     * El SP folios_por_personal_jhordan arma los documentos desde las tablas REDO_*
+     * y nunca consulta sw_folios_detalles, por lo que la DJ (folio 25) no aparecía
+     * en la carga de archivos. Se agrega aquí con la misma forma de campos del SP.
+     */
+    private static function agregarDjXPersona(array $documentos, $codPersonal, $usuario): array
+    {
+        foreach ($documentos as $documento) {
+            if ((int) ($documento->codFolio ?? 0) === 25) {
+                return $documentos;
+            }
+        }
+
+        // Misma regla del SP: los usuarios de rol 8 solo ven folios con permiso.
+        if ((string) $usuario !== '0') {
+            $acceso = DB::selectOne(
+                "SELECT TOP 1 u.codigo
+                 FROM dbo.sw_usuarios AS u
+                 LEFT JOIN dbo.sw_permisos_usuario_folio AS p
+                    ON p.codUsuario = u.codigo
+                   AND p.codFolio = 25
+                   AND p.habilitado = 1
+                 WHERE u.usuario = ?
+                   AND (ISNULL(u.tipo_rol, 0) <> 8 OR p.codigo IS NOT NULL)",
+                [$usuario]
+            );
+
+            if (! $acceso) {
+                return $documentos;
+            }
+        }
+
+        $folio = DB::table('sw_folios')
+            ->where('codigo', 25)
+            ->where('vigencia', 1)
+            ->where('habilitado', 1)
+            ->first([
+                'nombre', 'obligatorio', 'vencimiento', 'tipo_fecha',
+                'apto_carga', 'cantidad_hojas', 'ruta',
+            ]);
+
+        if (! $folio) {
+            return $documentos;
+        }
+
+        $detalle = DB::table('sw_folios_detalles')
+            ->where('codFolio', 25)
+            ->whereRaw(
+                "RIGHT('00000' + LTRIM(RTRIM(CONVERT(VARCHAR(20), codPersonal))), 5) = RIGHT('00000' + ?, 5)",
+                [$codPersonal]
+            )
+            ->orderByDesc('fecha_emision')
+            ->first(['fecha_emision', 'fecha_caducidad', 'ruta_archivo']);
+
+        if (! $detalle) {
+            return $documentos;
+        }
+
+        $tipoFecha = DB::table('sw_tipo_fechas')
+            ->where('codigo', $folio->tipo_fecha)
+            ->first(['descripcion', 'meses']);
+
+        $personal = DB::selectOne(
+            "SELECT TOP 1 LTRIM(RTRIM(COALESCE(NOMB_1, '') + ' ' + COALESCE(APEL_1, '') + ' ' + COALESCE(APEL_2, ''))) AS personal
+             FROM si_solm.dbo.PERSONAL
+             WHERE RTRIM(CODI_PERS) = RTRIM(?)",
+            [$codPersonal]
+        );
+
+        $formatear = fn ($fecha) => $fecha ? date('d/m/Y', strtotime((string) $fecha)) : null;
+
+        $documentos[] = (object) [
+            'codFolio'            => 25,
+            'documento'           => $folio->nombre,
+            'tipo_folio'          => (int) $folio->obligatorio === 1 ? 'PRINCIPAL' : 'ADICIONAL',
+            'vencimiento'         => 0, // la DJ no tiene fecha de caducidad
+            'meses'               => $tipoFecha->meses ?? null,
+            'apto_carga'          => $folio->apto_carga,
+            'personal'            => $personal->personal ?? null,
+            'codPersonal'         => $codPersonal,
+            'fecha_emision'       => $formatear($detalle->fecha_emision),
+            'fecha_caducidad'     => $formatear($detalle->fecha_caducidad),
+            'ruta_archivo'        => $detalle->ruta_archivo,
+            'periodo'             => $tipoFecha->descripcion ?? 'NO VENCE',
+            'cantidad_hojas'      => $folio->cantidad_hojas,
+            'ruta'                => $folio->ruta,
+            'vigente'             => 1,
+            'codRequisito'        => null,
+            'vigenciaCertificado' => null,
+            'ruta_redo'           => null,
+        ];
+
+        return $documentos;
+    }
+
+    // FOTOCON: se agrega el folio 7 (FOTOCONTROL) a los documentos del personal
+    // Se enlista si la persona tiene fotocontrol revisando si_solm.dbo.FOTO_CONTROL (SELECT * ... WHERE CODI_PERS = persona)
+    private static function agregarFotocontrolXPersona(array $documentos, string $codPersonal): array
+    {
+        foreach ($documentos as $documento) {
+            if ((int) ($documento->codFolio ?? 0) === 7) {
+                return $documentos;
+            }
+        }
+
+        // 1) Buscar fotocontrol del personal en la tabla FOTO_CONTROL (base de datos si_solm)
+        $fotoControl = self::buscarFotoControlXPersona($codPersonal);
+
+        // 2) Registro propio del sistema en sw_folios_detalles (folio 7)
+        $detalle = DB::table('sw_folios_detalles')
+            ->where('codFolio', 7)
+            ->whereRaw(
+                "RIGHT('00000' + LTRIM(RTRIM(CONVERT(VARCHAR(20), codPersonal))), 5) = RIGHT('00000' + ?, 5)",
+                [$codPersonal]
+            )
+            ->orderByDesc('fecha_emision')
+            ->first(['fecha_emision', 'fecha_caducidad', 'ruta_archivo']);
+
+        // Sin registro ni en FOTO_CONTROL ni en sw_folios_detalles: sin fotocontrol para esta persona
+        if (! $fotoControl && ! $detalle) {
+            return $documentos;
+        }
+
+        // 3) Datos del folio 7 en el maestro de folios
+        $folio = DB::table('sw_folios')
+            ->where('codigo', 7)
+            ->where('vigencia', 1)
+            ->where('habilitado', 1)
+            ->first([
+                'nombre', 'obligatorio', 'vencimiento', 'tipo_fecha',
+                'apto_carga', 'cantidad_hojas', 'ruta',
+            ]);
+
+        $tipoFecha = $folio
+            ? DB::table('sw_tipo_fechas')->where('codigo', $folio->tipo_fecha)->first(['descripcion', 'meses'])
+            : null;
+
+        $personal = DB::selectOne(
+            "SELECT TOP 1 LTRIM(RTRIM(COALESCE(NOMB_1, '') + ' ' + COALESCE(APEL_1, '') + ' ' + COALESCE(APEL_2, ''))) AS personal
+             FROM si_solm.dbo.PERSONAL
+             WHERE RTRIM(CODI_PERS) = RTRIM(?)",
+            [$codPersonal]
+        );
+
+        $formatear = fn ($fecha) => $fecha ? date('d/m/Y', strtotime((string) $fecha)) : null;
+
+        // Fechas: se prefiere el registro propio (sw_folios_detalles); si no, datos de FOTO_CONTROL
+        $fechaEmision = $detalle->fecha_emision ?? ($fotoControl->FOCO_FEC_EMISION ?? null);
+        $fechaCaducidad = $detalle->fecha_caducidad ?? ($fotoControl->FOCO_FEC_CADUCA ?? null);
+        $rutaArchivo = $detalle->ruta_archivo ?? null;
+
+        $fotoControlVigente = $fotoControl
+            && strtoupper(trim((string) ($fotoControl->FOCO_VIGENTE ?? ''))) === 'SI';
+
+        $documentos[] = (object) [
+            'codFolio'            => 7,
+            'documento'           => $folio ? $folio->nombre : 'FOTOCONTROL',
+            'tipo_folio'          => ($folio && (int) $folio->obligatorio === 1) ? 'PRINCIPAL' : 'ADICIONAL',
+            'vencimiento'         => $folio ? $folio->vencimiento : 0,
+            'meses'               => $tipoFecha ? $tipoFecha->meses : null,
+            'apto_carga'          => $folio ? $folio->apto_carga : null,
+            'personal'            => $personal ? ($personal->personal ?? null) : null,
+            'codPersonal'         => $codPersonal,
+            'fecha_emision'       => $formatear($fechaEmision),
+            'fecha_caducidad'     => $formatear($fechaCaducidad),
+            'ruta_archivo'        => $rutaArchivo,
+            'periodo'             => $tipoFecha ? ($tipoFecha->descripcion ?? 'NO VENCE') : 'NO VENCE',
+            'cantidad_hojas'      => $folio ? ($folio->cantidad_hojas ?? 1) : 1,
+            'ruta'                => $folio ? $folio->ruta : null,
+            'vigente'             => 1,
+            'codRequisito'        => null,
+            'vigenciaCertificado' => null,
+            'ruta_redo'           => null,
+            // Info de origen para carga de archivos
+            'tiene_fotocontrol'   => true,
+            'fuente_fotocontrol'  => $fotoControl ? 'FOTO_CONTROL' : ($detalle ? 'sw_folios_detalles' : null),
+            'fotocontrol_vigente' => $fotoControl ? ($fotoControlVigente ? 1 : 0) : 1,
+            'foto_control'        => $fotoControl,
+        ];
+
+        return $documentos;
+    }
+
+    /**
+     * Busca el fotocontrol del personal en si_solm.dbo.FOTO_CONTROL.
+     * SELECT * ... WHERE CODI_PERS = <persona>. CODI_PERS es char(5) con ceros a la izquierda;
+     * se compara rellenando a 5 dígitos para tolerar códigos sin padding/espacios.
+     */
+    private static function buscarFotoControlXPersona(string $codPersonal): ?object
+    {
+        $filas = DB::select(
+            "SELECT * FROM si_solm.dbo.FOTO_CONTROL
+             WHERE RIGHT('00000' + LTRIM(RTRIM(CONVERT(VARCHAR(20), CODI_PERS))), 5) = RIGHT('00000' + LTRIM(RTRIM(CONVERT(VARCHAR(20), ?))), 5)",
+            [$codPersonal]
+        );
+
+        if (empty($filas)) {
+            return null;
+        }
+
+        // Preferir registros vigentes (FOCO_VIGENTE = 'SI') y luego la emisión más reciente
+        usort($filas, function ($a, $b) {
+            $va = strtoupper(trim((string) ($a->FOCO_VIGENTE ?? ''))) === 'SI' ? 1 : 0;
+            $vb = strtoupper(trim((string) ($b->FOCO_VIGENTE ?? ''))) === 'SI' ? 1 : 0;
+            if ($va !== $vb) {
+                return $vb <=> $va;
+            }
+            $ea = strtotime((string) ($a->FOCO_FEC_EMISION ?? '')) ?: 0;
+            $eb = strtotime((string) ($b->FOCO_FEC_EMISION ?? '')) ?: 0;
+            if ($ea !== $eb) {
+                return $eb <=> $ea;
+            }
+            return ((int) ($b->FOCO_CODIGO ?? 0)) <=> ((int) ($a->FOCO_CODIGO ?? 0));
+        });
+
+        return $filas[0];
     }
 
     public static function getClientes()
@@ -121,6 +349,34 @@ class FileControl extends Model
         ]);
 
         return $inserted;
+    }
+
+    // GUARDAR FOTOCONTROL (folio 7): fecha inscripcion editable, caducidad +1 ano automatica
+    public static function saveFotocontrol(string $codPersonal, string $fechaEmision, ?string $rutaArchivo = null): bool
+    {
+        $fechaCaducidad = date('Y-m-d', strtotime($fechaEmision . ' +1 year'));
+
+        $inserted = DB::table('sw_folios_detalles')->insert([
+            'codFolio'        => 7,
+            'codPersonal'     => $codPersonal,
+            'fecha_emision'   => $fechaEmision,
+            'fecha_caducidad' => $fechaCaducidad,
+            'ruta_archivo'    => $rutaArchivo,
+            'creado_por'      => null,
+            'habilitado'      => 1,
+            'migra'           => null,
+            'fecha_creacion'  => DB::raw('GETDATE()'),
+        ]);
+
+        if (! $inserted) {
+            return false;
+        }
+
+        // Fotocontrol: se lee desde la base de datos si_solm (tabla FOTO_CONTROL).
+        // El registro se guarda en la tabla de folios correspondiente (sw_folios_detalles / folio 7).
+        $fotoExistente = DB::selectOne("SELECT * FROM si_solm.dbo.FOTO_CONTROL WHERE CODI_PERS = ?", [$codPersonal]);
+
+        return true;
     }
 
     // GUARDAR DJ DE PERSONA (codFolio=25, sin caducidad, solo PDF)

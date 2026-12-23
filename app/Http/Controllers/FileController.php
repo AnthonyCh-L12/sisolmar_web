@@ -836,9 +836,9 @@ class FileController extends Controller
 
     public function verDjPdf($codPersonal)
     {
-        $ruta = '\\\\192.168.10.5\\Extranet_2024\\apps\\sisolmar\\storage\\app\\dj\\2026\\'.$codPersonal.'.pdf';
+        $ruta = $this->rutaDjPdf($codPersonal);
 
-        if (! file_exists($ruta)) {
+        if (! $ruta) {
             abort(404, 'Documento no encontrado');
         }
 
@@ -850,9 +850,9 @@ class FileController extends Controller
 
     public function verDjPdfExterno($codPersonal)
     {
-        $ruta = '\\\\192.168.10.5\\Extranet_2024\\apps\\sisolmar\\storage\\app\\dj\\2026\\'.$codPersonal.'.pdf';
+        $ruta = $this->rutaDjPdf($codPersonal);
 
-        if (!file_exists($ruta)) {
+        if (! $ruta) {
             return response()->view('errors.documento_no_encontrado', [
                 'mensaje' => 'El documento DJ del personal <strong>#'.$codPersonal.'</strong> no está disponible.'
             ], 404);
@@ -861,6 +861,40 @@ class FileController extends Controller
         return response()->file($ruta, [
             'Content-Type' => 'application/pdf',
         ]);
+    }
+
+    /**
+     * Resuelve la ruta del PDF de la DJ usando primero lo que está en BD.
+     * Los registros históricos guardan //servidor/... o file://servidor/...,
+     * así que también se acepta la ruta fija de storage como respaldo.
+     */
+    private function rutaDjPdf(string $codPersonal): ?string
+    {
+        $detalle = DB::table('sw_folios_detalles')
+            ->where('codFolio', 25)
+            ->whereRaw(
+                "RIGHT('00000' + LTRIM(RTRIM(CONVERT(VARCHAR(20), codPersonal))), 5) = RIGHT('00000' + ?, 5)",
+                [$codPersonal]
+            )
+            ->orderByDesc('fecha_emision')
+            ->first(['ruta_archivo']);
+
+        $ruta = $detalle->ruta_archivo ?? null;
+
+        if ($ruta) {
+            if (stripos($ruta, 'file://') === 0) {
+                $ruta = '\\\\'.substr($ruta, 7);
+            }
+            $ruta = str_replace('/', '\\', $ruta);
+
+            if (file_exists($ruta)) {
+                return $ruta;
+            }
+        }
+
+        $respaldo = config('firmahuella.destinos.dj').DIRECTORY_SEPARATOR.$codPersonal.'.pdf';
+
+        return file_exists($respaldo) ? $respaldo : null;
     }
 
     public function getDocumentosXPersonal($codPersonal)
@@ -1418,6 +1452,245 @@ class FileController extends Controller
             'tipo_codigo' => $folio->tipo_codigo,
             'tipo_descripcion' => $folio->tipo_descripcion,
         ]));
+    }
+
+    private function folioFormTipo(int $codFolio): ?string
+    {
+        return [
+            1  => 'certificado', 2  => 'certificado', 3  => 'certificado', 4  => 'certificado',
+            5  => 'certificado', 11 => 'certificado', 21 => 'evaluacion', 8  => 'domicilio',
+            65 => 'cv', 81 => 'certificado',
+        ][$codFolio] ?? null;
+    }
+
+    private function folioReqCodigo(int $codFolio, int $codRequisito): ?int
+    {
+        $req = [
+            1  => 88, 2  => 24, 3  => 19, 4  => 21, 5  => 20, 11 => 30,
+            21 => 1,  8  => 7,  65 => 18, 81 => 41,
+        ][$codFolio] ?? null;
+        return $req ?: ($codRequisito ?: null);
+    }
+
+    private function folioFechaCaducada($fechaCaducidad): bool
+    {
+        if (!$fechaCaducidad) return false;
+        try { return $this->folioParseFecha($fechaCaducidad)?->endOfDay()->isPast() ?? false; } catch (\Throwable $e) { return false; }
+    }
+
+    private function folioParseFecha($valor): ?\Carbon\Carbon
+    {
+        if ($valor === null || $valor === '') return null;
+        $texto = trim((string)$valor);
+        if ($texto === '') return null;
+
+        // DD/MM/AAAA (formato UI). NUNCA usar Carbon::parse con '/' porque lo interpreta como MM/DD/YYYY.
+        if (preg_match('#^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$#', $texto, $m)) {
+            $d = str_pad($m[1], 2, '0', STR_PAD_LEFT);
+            $mo = str_pad($m[2], 2, '0', STR_PAD_LEFT);
+            $y = $m[3];
+            try {
+                $dt = \Carbon\Carbon::createFromFormat('d/m/Y', "$d/$mo/$y");
+                return ($dt && $dt->format('d/m/Y') === "$d/$mo/$y") ? $dt->startOfDay() : null;
+            } catch (\Throwable $e) { return null; }
+        }
+
+        // ISO YYYY-MM-DD o YYYY-MM-DD HH:MM:SS
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $texto, $m)) {
+            try { return \Carbon\Carbon::createFromFormat('Y-m-d', "{$m[1]}-{$m[2]}-{$m[3]}")->startOfDay(); } catch (\Throwable $e) { return null; }
+        }
+
+        // Último recurso: NUNCA interpretar strings con '/' o '-' ambiguos
+        return null;
+    }
+
+    private function folioFechaSql($valor): ?string
+    {
+        // YYYYMMDD es inequívoco para SQL Server datetime/date (evita YYYY-MM-DD ambiguo por idioma)
+        return $this->folioParseFecha($valor)?->format('Ymd');
+    }
+
+    private function folioSN($valor): ?string
+    {
+        if ($valor === null || $valor === '') return null;
+        $v = strtoupper(trim((string)$valor));
+        if (in_array($v, ['S', 'SI', '1', 'TRUE'], true)) return 'S';
+        if (in_array($v, ['N', 'NO', '0', 'FALSE'], true)) return 'N';
+        if (in_array($v, ['C', 'CON RESTRICCIONES', 'CON_RESTRICCIONES', 'RESTRICCIONES'], true)) return 'C';
+        return substr($v, 0, 1) ?: null;
+    }
+
+    private function folioAniosCaducidadMedico($codPersonal): ?int
+    {
+        $cod = trim((string)$codPersonal);
+        if ($cod === '') return null;
+        try {
+            $row = DB::table('dbo.sw_MIGRA_PERSONAL')
+                ->select('PERS_TIPOTRAB')
+                ->whereRaw("RTRIM(CODI_PERS) = RTRIM(?)", [$cod])
+                ->first();
+            $pt = strtoupper(trim((string)($row->PERS_TIPOTRAB ?? '')));
+            if ($pt === '05') return 2; // ADMIN 5ta
+            if (in_array($pt, ['01', '03'], true)) return 1; // OPER 4ta/5ta
+            if (str_contains($pt, 'ADMIN')) return 2;
+            if (str_contains($pt, 'OPER')) return 1;
+        } catch (\Throwable $e) {
+            Log::warning('folioAniosCaducidadMedico: '.$e->getMessage(), ['codPersonal' => $codPersonal]);
+        }
+        return null;
+    }
+
+    private function folioStr($valor, int $max): ?string
+    {
+        if ($valor === null) return null;
+        $v = trim((string)$valor);
+        if ($v === '') return null;
+        return mb_substr($v, 0, $max);
+    }
+
+    private function folioRegistroVigente(string $tipo, string $codPersonal, int $reqCodigo): bool
+    {
+        $p = $codPersonal; $r = $reqCodigo;
+        if ($tipo === 'certificado') {
+            $row = DB::selectOne("SELECT TOP 1 CERT_VIGENCIA vig, CERT_FECHA_CADUCA cad FROM si_solm.dbo.REDO_CERTIFICADO WHERE RTRIM(CODI_PERS)=RTRIM(?) AND REQU_CODIGO=? ORDER BY CERT_CODIGO DESC", [$p,$r]);
+            return $row && strtoupper(trim((string)$row->vig)) === 'SI' && !$this->folioFechaCaducada($row->cad);
+        }
+        if ($tipo === 'evaluacion') {
+            $row = DB::selectOne("SELECT TOP 1 EVPO_VIGENCIA vig FROM si_solm.dbo.REDO_EVAL_POSTULA WHERE RTRIM(CODI_PERS)=RTRIM(?) AND (REQU_CODIGO=? OR REQU_CODIGO IS NULL) ORDER BY EVPO_CODIGO DESC", [$p,$r]);
+            return $row && strtoupper(trim((string)$row->vig)) === 'SI';
+        }
+        if ($tipo === 'domicilio') {
+            $row = DB::selectOne("SELECT TOP 1 VIDO_VIGENCIA vig, VIDO_FECHA fec FROM si_solm.dbo.REDO_VISITA_DOMICILIO WHERE RTRIM(CODI_PERS)=RTRIM(?) ORDER BY VIDO_CODIGO DESC", [$p]);
+            $cad = $row && $row->fec ? \Carbon\Carbon::parse($row->fec)->addYear() : null;
+            return $row && strtoupper(trim((string)$row->vig)) === 'SI' && !($cad && $cad->endOfDay()->isPast());
+        }
+        if ($tipo === 'cv') {
+            return (bool) DB::selectOne("SELECT TOP 1 CVCA_CODIGO FROM si_solm.dbo.REDO_CV_CAB WHERE RTRIM(CODI_PERS)=RTRIM(?) ORDER BY CVCA_CODIGO DESC", [$p]);
+        }
+        return false;
+    }
+
+    private function folioNextId(string $tabla, string $col): int
+    {
+        $row = DB::selectOne("SELECT ISNULL(MAX([$col]),0)+1 AS id FROM $tabla");
+        return (int) ($row->id ?? 1);
+    }
+
+    private function syncFolioDetalle(string $codPersonal, int $codFolio, $fecEmi, $fecCad, string $usuario): void
+    {
+        $emi = $fecEmi ? \Carbon\Carbon::parse($fecEmi)->toDateString() : now()->toDateString();
+        $cad = $fecCad ? \Carbon\Carbon::parse($fecCad)->toDateString() : null;
+        $ex = DB::table('sw_folios_detalles')->whereRaw('RTRIM(codPersonal)=RTRIM(?)', [$codPersonal])->where('codFolio', $codFolio)->orderByDesc('codigo')->first();
+        $data = ['fecha_emision' => $emi, 'fecha_caducidad' => $cad, 'habilitado' => 1];
+        if ($ex) DB::table('sw_folios_detalles')->where('codigo', $ex->codigo)->update($data);
+        else DB::table('sw_folios_detalles')->insert(array_merge($data, ['codFolio'=>$codFolio,'codPersonal'=>$codPersonal,'creado_por'=>$usuario,'fecha_creacion'=>DB::raw('GETDATE()'),'migra'=>null,'ruta_archivo'=>null]));
+    }
+
+    public function saveFolioFormulario(Request $request)
+    {
+        $codPersonal = trim((string)$request->input('codPersonal', ''));
+        $codFolio = (int)$request->input('codFolio');
+        $codRequisito = (int)$request->input('codRequisito');
+        $tipo = $this->folioFormTipo($codFolio);
+        $req = $this->folioReqCodigo($codFolio, $codRequisito);
+        $usuario = (string)(session('usuario', '0') ?: '0');
+        $data = $request->input('data', []);
+        $codigoRegistro = $request->input('codigo_registro');
+        if ($codPersonal === '' || !$codFolio || !$req || !$tipo) return response()->json(['message' => 'Folio no soportado o datos incompletos.'], 422);
+
+        // Certificado Examen Médico: caducidad automática por tipo de trabajador (server-side)
+        if ($tipo === 'certificado' && strtoupper(trim((string)($data['cert_tipo'] ?? ''))) === 'MEDICO') {
+            $anios = $this->folioAniosCaducidadMedico($codPersonal);
+            $fecEmi = $this->folioParseFecha($data['fecha_emision'] ?? null);
+            if ($anios && $fecEmi) {
+                $data['fecha_caducidad'] = $fecEmi->copy()->addYearsNoOverflow($anios)->toDateString();
+            }
+        }
+        Log::info('saveFolioFormulario payload fechas', ['fec_emi' => $data['fecha_emision'] ?? null, 'fec_cad' => $data['fecha_caducidad'] ?? null, 'fec_emi_sql' => $this->folioFechaSql($data['fecha_emision'] ?? null), 'fec_cad_sql' => $this->folioFechaSql($data['fecha_caducidad'] ?? null)]);
+        $folioVisible = collect(FileControl::getDocsXPersona($codPersonal, $usuario))->contains(fn($it)=>(int)($it->codFolio??0)===$codFolio);
+        if (!$folioVisible) return response()->json(['message' => 'No tienes acceso a este folio.'], 403);
+
+        if (!$codigoRegistro && $this->folioRegistroVigente($tipo, $codPersonal, $req)) {
+            return response()->json(['message' => 'Ya existe un folio vigente. Use Actualizar.'], 409);
+        }
+
+        try {
+            $id = DB::transaction(function () use ($tipo,$codPersonal,$req,$usuario,$data,$codigoRegistro,$codFolio) {
+                $fecEmi = $this->folioFechaSql($data['fecha_emision'] ?? ($data['fecha'] ?? now()->toDateString()));
+                $fecCad = $this->folioFechaSql($data['fecha_caducidad'] ?? null);
+                $id = $codigoRegistro ? (int)$codigoRegistro : null;
+
+                if ($tipo === 'certificado') {
+                    $payload = [
+                        'CODI_PERS'=>$codPersonal,'REQU_CODIGO'=>$req,'INST_CODIGO'=>$data['entidad'] ?: null,
+                        'CERT_FECHA_EMISION'=>$this->folioFechaSql($data['fecha_emision'] ?? null),'CERT_FECHA_CADUCA'=>$this->folioFechaSql($data['fecha_caducidad'] ?? null),
+                        'CERT_POSITIVO'=>$this->folioSN($data['positivo'] ?? null),'CERT_NOTA'=>null,'CERT_OBSERVACION'=>$this->folioStr($data['observacion'] ?? null, 1500),
+                        'CERT_VIGENCIA'=>'SI','USUA_MOD'=>$this->folioStr($usuario,50),'FEC_MOD'=>DB::raw('GETDATE()'),'CERT_TIPO'=>$this->folioStr($data['cert_tipo'] ?? null,100),
+                        'FECHA_PRIMERA_DOSIS'=>$this->folioFechaSql($data['dosis_1'] ?? null),'FECHA_SEGUNDA_DOSIS'=>$this->folioFechaSql($data['dosis_2'] ?? null),
+                        'FECHA_TERCERA_DOSIS'=>$this->folioFechaSql($data['dosis_3'] ?? null),'FECHA_CUARTA_DOSIS'=>$this->folioFechaSql($data['dosis_4'] ?? null),
+                    ];
+                    if ($id) DB::table('si_solm.dbo.REDO_CERTIFICADO')->where('CERT_CODIGO',$id)->update($payload);
+                    else { $id=$this->folioNextId('si_solm.dbo.REDO_CERTIFICADO','CERT_CODIGO'); $payload['CERT_CODIGO']=$id; $payload['USUA_REG']=$this->folioStr($usuario,50); $payload['FEC_REG']=DB::raw('GETDATE()'); DB::table('si_solm.dbo.REDO_CERTIFICADO')->insert($payload); }
+                } elseif ($tipo === 'evaluacion') {
+                    $payload = [
+                        'CODI_PERS'=>$codPersonal,'REQU_CODIGO'=>$req,'EVPO_FECHA'=>$this->folioFechaSql($data['fecha_emision'] ?? null),
+                        'AREA_CODIGO'=>$data['area_codigo'] ?: null,'CODI_CARG'=>$data['cargo_codigo'] ?: null,'EVPO_VACANTE'=>$data['vacante'] ?? null,
+                        'EVPO_EDUCACION'=>$data['educacion'] ?? null,'EVPO_FORMACION'=>$data['formacion'] ?? null,'EVPO_EXPERIENCIA'=>$data['experiencia'] ?? null,'EVPO_HABILIDAD'=>$data['habilidad'] ?? null,
+                        'EVPO_FORTALEZA'=>$data['fortalezas'] ?? null,'EVPO_DEBILIDAD'=>$data['debilidades'] ?? null,'EVPO_APTO'=>$data['apto'] ?? null,
+                        'EVPO_CONSIDERA'=>$data['considera_otro_proceso'] ?? null,'EVPO_CONSIDERA1'=>$data['motivo_otro_proceso'] ?? null,
+                        'VERI_CODIGO1'=>$data['evaluador_1'] ?: null,'VERI_CODIGO2'=>$data['evaluador_2'] ?: null,'EVPO_VIGENCIA'=>'SI','USUA_MOD'=>$usuario,'FEC_MOD'=>DB::raw('GETDATE()'),
+                    ];
+                    if ($id) DB::table('si_solm.dbo.REDO_EVAL_POSTULA')->where('EVPO_CODIGO',$id)->update($payload);
+                    else { $id=$this->folioNextId('si_solm.dbo.REDO_EVAL_POSTULA','EVPO_CODIGO'); $payload['EVPO_CODIGO']=$id; $payload['USUA_REG']=$usuario; $payload['FEC_REG']=DB::raw('GETDATE()'); DB::table('si_solm.dbo.REDO_EVAL_POSTULA')->insert($payload); }
+                    $fecCad = null;
+                } elseif ($tipo === 'domicilio') {
+                    $payload = [
+                        'CODI_PERS'=>$codPersonal,'VIDO_FECHA'=>$this->folioFechaSql($data['fecha_emision'] ?? null),'VIDO_CONYUGE_EMPRESA'=>$data['conyuge_empresa'] ?? null,
+                        'VIDO_CONYUGE_TELEF'=>$data['conyuge_telefono'] ?? null,'VIDO_CONYUGE_VIVE'=>$data['conyuge_comparte_domicilio'] ?? null,'VIDO_CONYUGE_SALUD'=>$data['conyuge_salud'] ?? null,
+                        'VIDO_VIAS_ACCESO'=>$data['vias_acceso'] ?? null,'VIDO_ILUMINA'=>$data['iluminacion'] ?? null,'VIDO_ENTORNO'=>$data['entorno'] ?? null,'VIDO_VIGILANCIA'=>$data['vigilancia'] ?? null,
+                        'VIDO_OTROS_ACCESO'=>$data['otros_acceso'] ?? null,'VIDO_CASA_MATERIAL'=>$data['casa_material'] ?? null,'VIDO_CASA_SEGURA'=>$data['casa_segura'] ?? null,
+                        'VIDO_CASA_TELEF'=>$data['casa_telefono'] ?? null,'VIDO_CASA_ESPACIO'=>$data['casa_espacio'] ?? null,'VIDO_ENFERMOS'=>$data['enfermos'] ?? null,'VIDO_DISCAPACITADO'=>$data['discapacitado'] ?? null,
+                        'VIDO_DROGAS'=>$data['drogas'] ?? null,'VIDO_NEVERA'=>$data['nevera'] ?? null,'VIDO_COCINA'=>$data['cocina'] ?? null,'VIDO_LOZA'=>$data['loza'] ?? null,
+                        'VIDO_TV'=>$data['televisores'] !== '' ? $data['televisores'] : null,'VIDO_VEHICULO'=>$data['vehiculos'] !== '' ? $data['vehiculos'] : null,
+                        'VIDO_COMODIDADES'=>$data['comodidades'] ?? null,'VIDO_BIENES_FAM'=>$data['bienes_familia'] ?? null,'VIDO_LIDER_SOCIAL'=>$data['lider_social'] ?? null,
+                        'VIDO_CONOCIDO'=>$data['conocido_vecinos'] ?? null,'VIDO_ACTIVIDADES'=>$data['actividades'] ?? null,'VIDO_GUSTO_FAM'=>$data['gusto_familia'] ?? null,
+                        'VIDO_CONCLUSION1'=>$data['conclusion_fortalezas'] ?? null,'VIDO_CONCLUSION2'=>$data['conclusion_riesgo'] ?? null,
+                        'VERI_CODIGO'=>$data['verificador_codigo'] ?: null,'VIDO_VIGENCIA'=>'SI','USUA_MOD'=>$usuario,'FEC_MOD'=>DB::raw('GETDATE()'),
+                    ];
+                    if ($id) DB::table('si_solm.dbo.REDO_VISITA_DOMICILIO')->where('VIDO_CODIGO',$id)->update($payload);
+                    else { $id=$this->folioNextId('si_solm.dbo.REDO_VISITA_DOMICILIO','VIDO_CODIGO'); $payload['VIDO_CODIGO']=$id; $payload['USUA_REG']=$usuario; $payload['FEC_REG']=DB::raw('GETDATE()'); DB::table('si_solm.dbo.REDO_VISITA_DOMICILIO')->insert($payload); }
+                    $fecCad = $fecEmi ? \Carbon\Carbon::parse($fecEmi)->addYear()->toDateString() : null;
+                } elseif ($tipo === 'cv') {
+                    $cab = ['CODI_PERS'=>$codPersonal,'REQU_CODIGO'=>$req,'CVCA_IDIOMAS'=>$data['nivel_idiomas'] ?? null,'CVCA_COMPUTACION'=>$data['nivel_computacion'] ?? null,'CVCA_OBSERVACIONES'=>$data['otras_capacidades'] ?? null,'USUA_MOD'=>$usuario,'FEC_MOD'=>DB::raw('GETDATE()')];
+                    $exist = DB::selectOne("SELECT TOP 1 CVCA_CODIGO id FROM si_solm.dbo.REDO_CV_CAB WHERE RTRIM(CODI_PERS)=RTRIM(?) ORDER BY CVCA_CODIGO DESC", [$codPersonal]);
+                    if ($exist) { $id=(int)$exist->id; DB::table('si_solm.dbo.REDO_CV_CAB')->where('CVCA_CODIGO',$id)->update($cab); }
+                    else { $id=$this->folioNextId('si_solm.dbo.REDO_CV_CAB','CVCA_CODIGO'); $cab['CVCA_CODIGO']=$id; $cab['USUA_REG']=$usuario; $cab['FEC_REG']=DB::raw('GETDATE()'); DB::table('si_solm.dbo.REDO_CV_CAB')->insert($cab); }
+                    DB::table('si_solm.dbo.REDO_CURSOS_OTROS')->whereRaw('RTRIM(CODI_PERS)=RTRIM(?)', [$codPersonal])->delete();
+                    DB::table('si_solm.dbo.REDO_EXPERIENCIA_LAB')->whereRaw('RTRIM(CODI_PERS)=RTRIM(?)', [$codPersonal])->delete();
+                    foreach (($data['formacion_academica'] ?? []) as $f) {
+                        if (!trim(($f['curso_capacitacion'] ?? $f['descripcion'] ?? ''))) continue;
+                        DB::table('si_solm.dbo.REDO_CURSOS_OTROS')->insert(['CUOT_CODIGO'=>$this->folioNextId('si_solm.dbo.REDO_CURSOS_OTROS','CUOT_CODIGO'),'CODI_PERS'=>$codPersonal,'CUOT_DESCRIPCION'=>$f['curso_capacitacion'] ?? $f['descripcion'] ?? null,'CUOT_FECHA'=>$this->folioFechaSql($f['fecha_inicio'] ?? null),'CUOT_LUGAR'=>$f['lugar'] ?? null,'CUOT_VIGENCIA'=>$f['vigencia'] ?? null,'CUOT_FECHA_FIN'=>$this->folioFechaSql($f['fecha_fin'] ?? null),'CUOT_GRADO'=>$f['grado_academico'] ?? null]);
+                    }
+                    foreach (($data['formacion_profesional'] ?? []) as $f) {
+                        if (!trim(($f['curso_capacitacion'] ?? $f['descripcion'] ?? ''))) continue;
+                        DB::table('si_solm.dbo.REDO_CURSOS_OTROS')->insert(['CUOT_CODIGO'=>$this->folioNextId('si_solm.dbo.REDO_CURSOS_OTROS','CUOT_CODIGO'),'CODI_PERS'=>$codPersonal,'CUOT_DESCRIPCION'=>$f['curso_capacitacion'] ?? $f['descripcion'] ?? null,'CUOT_FECHA'=>$this->folioFechaSql($f['fecha_inicio'] ?? null),'CUOT_LUGAR'=>$f['lugar'] ?? null,'CUOT_VIGENCIA'=>$f['vigencia'] ?? null,'CUOT_FECHA_FIN'=>$this->folioFechaSql($f['fecha_fin'] ?? null),'CUOT_GRADO'=>null]);
+                    }
+                    foreach (($data['experiencia_laboral'] ?? []) as $e) {
+                        if (!trim(($e['empresa'] ?? ''))) continue;
+                        DB::table('si_solm.dbo.REDO_EXPERIENCIA_LAB')->insert(['EXLA_CODIGO'=>$this->folioNextId('si_solm.dbo.REDO_EXPERIENCIA_LAB','EXLA_CODIGO'),'CODI_PERS'=>$codPersonal,'EXLA_EMPRESA'=>$e['empresa'] ?? null,'EXLA_CARGO'=>$e['cargo'] ?? null,'EXLA_TIEMPO'=>$e['tiempo'] ?? null,'EXLA_JEFE'=>$e['referencia'] ?? null,'EXLA_TELEFONO'=>$e['referencia_telefono'] ?? null,'EXLA_CESE_MOTIVO'=>$e['motivo_cese'] ?? null,'EXLA_CESE_FECHA'=>$this->folioFechaSql($e['fecha_cese'] ?? null),'EXLA_VIGENCIA'=>$e['vigencia'] ?? null,'EXLA_INIC_FECHA'=>$this->folioFechaSql($e['fecha_inicio'] ?? null),'EXLA_REF_CARGO'=>$e['referencia_cargo'] ?? null,'EXLA_REF_CORREO'=>$e['referencia_correo'] ?? null]);
+                    }
+                    $fecCad = null;
+                }
+
+                $this->syncFolioDetalle($codPersonal, $codFolio, $fecEmi, $fecCad, $usuario);
+                return $id;
+            });
+
+            return response()->json(['success' => true, 'codigo_registro' => $id, 'message' => $codigoRegistro ? 'Folio actualizado correctamente.' : 'Folio guardado correctamente.']);
+        } catch (\Throwable $e) {
+            Log::error('saveFolioFormulario: '.$e->getMessage(), ['trace'=>$e->getTraceAsString()]);
+            return response()->json(['message' => 'Error al guardar el folio.', 'detail' => $e->getMessage()], 500);
+        }
     }
 
     public function getVerificadoresDomiciliarios()
@@ -2180,6 +2453,55 @@ class FileController extends Controller
         }
 
         return response()->json(['message' => 'Folios guardados correctamente.']);
+    }
+
+    public function saveFotocontrol(Request $request)
+    {
+        $validated = $request->validate([
+            'codPersonal' => 'required|string',
+            'fecha_emision' => 'required|date',
+            'fotocontrol_frente' => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:1228',
+            'fotocontrol_dorso' => 'nullable|file|mimes:jpg,jpeg,png,pdf|max:1228',
+        ]);
+
+        $codPersonal = $validated['codPersonal'];
+        $fechaEmision = $validated['fecha_emision'];
+        $fechaCaducidad = date('Y-m-d', strtotime($fechaEmision . ' +1 year'));
+
+        // Subir frente (FOTOCHECK_1) y dorso (FOTOCHECK_2) al microservicio
+        $rutasSubidas = [];
+        $partes = [
+            'fotocontrol_frente' => ['nombre' => 'frente', 'carpeta' => 'FOTOCHECK_1'],
+            'fotocontrol_dorso' => ['nombre' => 'dorso', 'carpeta' => 'FOTOCHECK_2'],
+        ];
+
+        foreach ($partes as $campo => $info) {
+            $archivo = $request->file($campo);
+            if (! $archivo) continue;
+
+            $response = Http::withToken('457862h45hj7u5126h58d2s51s2s')
+                ->attach('archivo', file_get_contents($archivo), $archivo->getClientOriginalName())
+                ->post('http://190.116.178.163/apps/api/file-control/charge_file.php', [
+                    'nameFile' => $codPersonal . '_' . $info['nombre'] . '.' . strtolower($archivo->getClientOriginalExtension()),
+                    'ruta' => $info['carpeta'],
+                ]);
+
+            if ($response->failed()) {
+                return response()->json(['error' => 'No se pudo guardar el archivo en el servidor remoto.', 'detalle' => $response->body()], 500);
+            }
+
+            $rutasSubidas[$info['nombre']] = $info['carpeta'];
+        }
+
+        $rutaArchivo = $rutasSubidas['frente'] ?? $rutasSubidas['dorso'] ?? null;
+
+        $ok = FileControl::saveFotocontrol($codPersonal, $fechaEmision, $rutaArchivo);
+
+        if (! $ok) {
+            return response()->json(['error' => 'No se pudo guardar el fotocontrol.'], 500);
+        }
+
+        return response()->json(['message' => 'Fotocontrol guardado correctamente.']);
     }
 
     // public function getViewDocumentsPer($codPersonal, $codFolio)

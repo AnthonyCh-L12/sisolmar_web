@@ -20,6 +20,7 @@ const API_URL = `${VITE_URL_APP}/api`;
 let registroSeleccionado = null;
 let generadosCache = {};
 let generadosCacheLoaded = false;
+let asigFamiActual = null;   // ← ASIG_FAMI actual (SI/NO) para decidir diálogo de asignación
 
 async function cargarGeneradosCache(codPeriodo = '2026') {
     try {
@@ -3675,6 +3676,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (form) form.reset();
         //if (tagifyLicencia) tagifyLicencia.removeAllTags();
 
+        asigFamiActual = null;
         limpiarPreviewFoto();
 
         if (container) { container.innerHTML = ''; container.insertAdjacentHTML('beforeend', makeFamilyRow()); }
@@ -4296,20 +4298,44 @@ document.addEventListener('DOMContentLoaded', function () {
                     }
                 }
 
-                // La decisión de desactivar se solicita antes de guardar cuando un
-                // hijo registrado como menor ya cumplió 18 años.
+                // La decisión de desactivar se solicita antes de guardar cuando el
+                // dato actual (ASIG_FAMI='SI') entra en conflicto con el recálculo:
+                // no hay ningún hijo menor de edad (todos son mayores de edad).
                 let desactivarAsignacionFamiliar = false;
                 let mantenerAsignacionFamiliar = false;
-                const hijosMayorEdad = filasHijosDj().filter(fila =>
-                    fila.querySelector('select[name="parentesco[]"]')?.value?.trim().toUpperCase() === 'HIJO MENOR DE EDAD'
-                    && !esMenorDeEdadDj(fila.querySelector('input[name="fechaNacimiento[]"]')?.value)
-                    && !!fila.querySelector('input[name="fechaNacimiento[]"]')?.value
+                const hijos = filasHijosDj();
+                const hayHijoMenor = hijos.some(fila =>
+                    esMenorDeEdadDj(fila.querySelector('input[name="fechaNacimiento[]"]')?.value)
                 );
-                if (hijosMayorEdad.length) {
+                const hijosMayorEdad = hijos.filter(fila => {
+                    const fn = fila.querySelector('input[name="fechaNacimiento[]"]')?.value;
+                    return !!fn && !esMenorDeEdadDj(fn);
+                });
+                const hijosInconsistentes = hijosMayorEdad.filter(fila => {
+                    const parentesco = (fila.querySelector('select[name="parentesco[]"]')?.value || '').trim().toUpperCase();
+                    return parentesco === 'HIJO MENOR DE EDAD';
+                });
+
+                // Aviso previo: dato dice "HIJO MENOR DE EDAD" pero ya cumplió 18.
+                // Se detiene el guardado para que el usuario corrija la relación.
+                if (hijosInconsistentes.length) {
+                    await Swal.fire({
+                        icon: 'warning',
+                        title: 'Hijo con mayoría de edad',
+                        text: 'Uno o más hijos cumplen la mayoría de edad. Corrija el dato cambiando la relación a "HIJO MAYOR DE EDAD" y luego vuelva a guardar.',
+                        confirmButtonText: 'Entendido',
+                        allowOutsideClick: false,
+                        allowEscapeKey: false,
+                    });
+                    if (btnGuardar) btnGuardar.disabled = false;
+                    return;
+                }
+
+                if (asigFamiActual === 'SI' && !hayHijoMenor && hijosMayorEdad.length) {
                     const decision = await Swal.fire({
                         icon: 'warning',
-                        title: 'El hijo ya cumplió la mayoría de edad',
-                        text: '¿Desactivar asignación familiar?',
+                        title: 'Asignación familiar',
+                        text: 'Todos los hijos registrados son mayores de edad. ¿Desactivar asignación familiar?',
                         showDenyButton: true,
                         confirmButtonText: 'Sí',
                         denyButtonText: 'No',
@@ -4319,10 +4345,12 @@ document.addEventListener('DOMContentLoaded', function () {
                     desactivarAsignacionFamiliar = decision.isConfirmed;
                     mantenerAsignacionFamiliar = decision.isDenied;
                     if (mantenerAsignacionFamiliar) {
-                        for (const fila of hijosMayorEdad) {
+                        // Solo se exige DNI para el caso inconsistente:
+                        // dato "HIJO MENOR DE EDAD" pero edad >= 18.
+                        for (const fila of hijosInconsistentes) {
                             const st = estadoDniHijo(fila);
                             if (!st.anverso || !st.reverso) {
-                                Swal.fire({ icon: 'warning', title: 'DNI del hijo obligatorio', text: 'Para conservar la asignación familiar, vuelva a subir el anverso y el reverso del DNI de cada hijo mayor de edad.', confirmButtonText: 'Entendido' });
+                                Swal.fire({ icon: 'warning', title: 'DNI del hijo obligatorio', text: 'Para conservar la asignación familiar, vuelva a subir el anverso y el reverso del DNI del hijo que aparece como "HIJO MENOR DE EDAD".', confirmButtonText: 'Entendido' });
                                 abrirModalDniHijosDj(fila);
                                 if (btnGuardar) btnGuardar.disabled = false;
                                 return;
@@ -5346,12 +5374,62 @@ async function abrirFormularioDJ(codiPers = null, source = 'migracion') {
 
 // ── Catálogos ────────────────────────────────────────────────
 // ── DNI Anverso / Reverso: vista previa + subida al GUARDAR ─────────
-const djDniFiles = { anverso: null, reverso: null };
+const djDniFiles = { anverso: null, reverso: null, tieneAnverso: false, tieneReverso: false };
+let consultadoDniDj = '';
+
+function codiPersDni() {
+    const actual = (typeof codiPersActual !== 'undefined' && codiPersActual) ? codiPersActual : '';
+    return (actual || document.getElementById('cod_postulante')?.value || '').trim();
+}
+
+function renderDniDj(lado, prev, img) {
+    const archivo = djDniFiles[lado];
+    const tiene   = lado === 'anverso' ? djDniFiles.tieneAnverso : djDniFiles.tieneReverso;
+    const codi    = codiPersDni();
+    const carpeta = lado === 'anverso' ? 'DNI1_1' : 'DNI2_1';
+    if (img) img.onerror = () => { if (prev) prev.style.display = 'none'; };
+    if (archivo) {
+        if (img) img.src = URL.createObjectURL(archivo);
+        if (prev) prev.style.display = 'block';
+    } else if (tiene && codi) {
+        // Igual que el DNI de los hijos: si ya está en el servidor, se muestra en pequeño
+        if (img) img.src = `http://190.116.178.163/Biblioteca_Grafica/${carpeta}/${codi}.jpg?v=${Date.now()}`;
+        if (prev) prev.style.display = 'block';
+    } else {
+        if (prev) prev.style.display = 'none';
+        if (img)  img.removeAttribute('src');
+    }
+}
+
+async function consultarDniPersonalDj(codiPers) {
+    const codi = (codiPers || codiPersDni()).trim();
+    if (!codi || consultadoDniDj === codi) return;
+    djDniFiles.tieneAnverso = false;
+    djDniFiles.tieneReverso = false;
+    try {
+        const resp = await axios.get(`${VITE_URL_APP}/api/dj/get-dni-personal?codi_pers=${encodeURIComponent(codi)}`);
+        djDniFiles.tieneAnverso = !!resp.data?.data?.anverso;
+        djDniFiles.tieneReverso = !!resp.data?.data?.reverso;
+        consultadoDniDj = codi;
+        renderDniDj('anverso', document.getElementById('prevDniAnverso'), document.getElementById('imgDniAnverso'));
+        renderDniDj('reverso', document.getElementById('prevDniReverso'), document.getElementById('imgDniReverso'));
+    } catch (e) {
+        console.warn('[ActualizarDJ] Error consultando DNI del personal:', e);
+    }
+}
+
+function abrirModalDniDj() {
+    const modalDni = document.getElementById('modalDni');
+    consultarDniPersonalDj(codiPersDni());
+    renderDniDj('anverso', document.getElementById('prevDniAnverso'), document.getElementById('imgDniAnverso'));
+    renderDniDj('reverso', document.getElementById('prevDniReverso'), document.getElementById('imgDniReverso'));
+    if (modalDni) modalDni.style.display = 'flex';
+}
 
 function configDniInputsDj() {
     // Modal "Subir DNI" (abrir/cerrar)
     const modalDni = document.getElementById('modalDni');
-    document.getElementById('btnSubirDni')?.addEventListener('click', () => { if (modalDni) modalDni.style.display = 'flex'; });
+    document.getElementById('btnSubirDni')?.addEventListener('click', abrirModalDniDj);
     document.getElementById('cerrarModalDni')?.addEventListener('click', () => { if (modalDni) modalDni.style.display = 'none'; });
     const pares = [
         ['btnDniAnverso', 'inputDniAnverso', 'prevDniAnverso', 'imgDniAnverso', 'clearDniAnverso', 'anverso'],
@@ -5367,11 +5445,11 @@ function configDniInputsDj() {
             const f = inp.files?.[0];
             if (!f) return;
             djDniFiles[lado] = f;
-            if (img)  img.src = URL.createObjectURL(f);
-            if (prev) prev.style.display = 'block';
+            renderDniDj(lado, prev, img);
         });
         if (clear) clear.addEventListener('click', () => {
             djDniFiles[lado] = null;
+            if (lado === 'anverso') djDniFiles.tieneAnverso = false; else djDniFiles.tieneReverso = false;
             inp.value = '';
             if (prev) prev.style.display = 'none';
             if (img)  img.removeAttribute('src');
@@ -5383,6 +5461,9 @@ document.addEventListener('DOMContentLoaded', configDniInputsDj);
 function limpiarDniDj() {
     djDniFiles.anverso = null;
     djDniFiles.reverso = null;
+    djDniFiles.tieneAnverso = false;
+    djDniFiles.tieneReverso = false;
+    consultadoDniDj = '';
     ['inputDniAnverso', 'inputDniReverso'].forEach(id => { const i = document.getElementById(id); if (i) i.value = ''; });
     ['prevDniAnverso', 'prevDniReverso'].forEach(id => { const p = document.getElementById(id); if (p) p.style.display = 'none'; });
     const m = document.getElementById('modalDni');
@@ -5541,6 +5622,11 @@ async function cargarDatosPersonales(codiPers, source = 'migracion') {
 async function llenarFormulario(data) {
     limpiarDniDj();             // pizarra limpia: no arrastrar DNI de otra persona
     limpiarFotoPendienteDj();   // pizarra limpia: no arrastrar la FOTO de otra persona
+    if (data && data.ASIG_FAMI !== undefined && data.ASIG_FAMI !== null) {
+        asigFamiActual = String(data.ASIG_FAMI).trim().toUpperCase();
+    } else {
+        asigFamiActual = null;
+    }
     setValue('cod_postulante', data.CODI_PERS);
 
     const tipotrab = data.PERS_TIPOTRAB ? String(data.PERS_TIPOTRAB).trim() : '';
@@ -6001,6 +6087,8 @@ function renderFamiliares(familiares) {
     else allFam.forEach(f => addFamiliarRow(f, container));
     // Consultar qué DNI de hijos ya existen (para no volverlos a pedir)
     consultarDniHijosDj(codiPersDniHijos());
+    // Consultar si el DNI del titular ya existe (para mostrar las miniaturas)
+    consultarDniPersonalDj(codiPersDni());
 }
 
 // ── Opciones del select de Parentesco (catálogo TIPO_VINCULO_FAMILIAR) ──

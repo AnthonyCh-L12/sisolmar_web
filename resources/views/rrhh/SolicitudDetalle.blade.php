@@ -159,11 +159,6 @@
                                 {{ (int)$fila->VACR_ESTADO !== 0 ? 'disabled' : '' }}>
                             </td>
 
-                            {{-- CODIGO --}}
-                            <!--<td class="border px-3 py-2 text-center">
-                                {{ $fila->VACR_CODIGO }}
-                            </td>-->
-                            
                             {{-- AUTORIZANTE --}}
                             <td class="border px-3 py-2 whitespace-nowrap">
                                 {{ $fila->AUTORIZANTE }}
@@ -279,7 +274,6 @@
 
 
     {{-- BOTONES --}}
-    {{-- BOTONES --}}
         <div class="mt-4 flex flex-col sm:flex-row justify-between items-center gap-3">
 
             {{-- CONTADOR --}}
@@ -311,13 +305,12 @@
 
                 </form>
 
-                <button type="button"
-                    onclick="window.history.back()"
+                <a href="{{ session('solicitud_vacaciones_list_url', route('rrhh.solicitud.personal')) }}"
                     class="px-4 py-2 rounded-md text-sm font-medium text-white bg-slate-500 hover:bg-slate-600 transition-colors">
 
                     Regresar
 
-                </button>
+                </a>
 
             </div>
 

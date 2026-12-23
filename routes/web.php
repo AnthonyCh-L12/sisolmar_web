@@ -106,6 +106,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/cv-certificados/{codPersonal}', [FileController::class, 'getCertificadosCvPreview']);
         Route::get('/cv-media/{tipo}/{codPersonal}/{archivo?}', [FileController::class, 'getCvMedia'])->where('archivo', '.*');
         Route::get('/get-folio-registrado/{codPersonal}/{codFolio}/{codRequisito}', [FileController::class, 'getFolioRegistradoPersona']);
+        Route::post('/save-folio-formulario', [FileController::class, 'saveFolioFormulario']);
         Route::get('/evaluacion-postulante/personal/{codPersonal}', [FileController::class, 'getDatosEvaluacionPostulante']);
         Route::get('/get-verificadores-domiciliarios', [FileController::class, 'getVerificadoresDomiciliarios']);
         Route::get('/get-legajos', [FileController::class, 'getLegajos']);
@@ -126,6 +127,7 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/folios/proximos-vencer', [ConsultaController::class, 'getFoliosProximosVencer']);
         Route::get('/get-folios-comercial/{codCliente}/{codCargo}', [FileController::class, 'getFoliosXLegajo_comercial']);
         Route::post('/save_folio_persona', [FileController::class, 'saveFolioPersona']);
+        Route::post('/save-fotocontrol', [FileController::class, 'saveFotocontrol']);
         Route::post('/save_folio', [FileController::class, 'saveFolio']);
         Route::post('/disabled_folio', [FileController::class, 'disabledFolio']);
         Route::post('/activar_folio', [FileController::class, 'activarFolio']);
@@ -151,6 +153,9 @@ Route::middleware(['auth'])->group(function () {
         Route::get('/notificaciones/folios-por-vencer', [NotificacionController::class, 'foliosPorVencer'])->name('notificaciones.foliosPorVencer');
         Route::get('/notificaciones/pendientes-etapa2', [NotificacionController::class, 'pendientesEtapa2']);
         Route::get('/notificaciones/hijos-por-cumplir-mayoria-edad', [NotificacionController::class, 'hijosPorCumplirMayoriaEdad']);
+        Route::get('/notificaciones/vacaciones-pendientes', [NotificacionController::class, 'vacacionesPendientes'])
+            ->middleware('solicitud.vacaciones')
+            ->name('notificaciones.vacacionesPendientes');
         Route::get('/notificaciones/demandas-admin', [NotificacionController::class, 'getDemandasAdmin']);
         Route::post('/notificaciones/demandas-admin/borrar', [NotificacionController::class, 'deleteDemandaAdmin']);
 
@@ -409,14 +414,16 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/reportes', [FileController::class, 'ViewReportes'])->name('reportes');
 
-    Route::get('/rrhh/Solicitud/personal', [SolicitudVacacionesController::class, 'getPersonalVacaciones'])
-    ->name('rrhh.solicitud.personal');
+    Route::middleware('solicitud.vacaciones')->group(function () {
+        Route::get('/rrhh/Solicitud/personal', [SolicitudVacacionesController::class, 'getPersonalVacaciones'])
+            ->name('rrhh.solicitud.personal');
 
-    Route::get('/rrhh/Solicitud/pdf/{cab}/{det}',[SolicitudVacacionesController::class, 'generarPdf'])->name('rrhh.solicitud.pdf');
-    Route::get('/rrhh/Solicitud/detalle/{codigo}',[SolicitudVacacionesController::class, 'detalle'])->name('rrhh.solicitud.detalle');
-    Route::get('/rrhh/Solicitud/tipos-cargo', [SolicitudVacacionesController::class, 'getTiposCargoVacaciones'])->name('rrhh.solicitud.tiposCargo');
-    Route::post('rrhh/Solicitud/detalle/{codigo}/iniciar',[SolicitudVacacionesController::class, 'iniciarVacaciones'])->name('rrhh.solicitud.vacaciones.iniciar');
-    Route::post('rrhh/Solicitud/detalle/{codigo}/revertir/{cronograma}',[SolicitudVacacionesController::class, 'revertirVacaciones'])->name('rrhh.solicitud.vacaciones.revertir');
+        Route::get('/rrhh/Solicitud/pdf/{cab}/{det}', [SolicitudVacacionesController::class, 'generarPdf'])->name('rrhh.solicitud.pdf');
+        Route::get('/rrhh/Solicitud/detalle/{codigo}', [SolicitudVacacionesController::class, 'detalle'])->name('rrhh.solicitud.detalle');
+        Route::get('/rrhh/Solicitud/tipos-cargo', [SolicitudVacacionesController::class, 'getTiposCargoVacaciones'])->name('rrhh.solicitud.tiposCargo');
+        Route::post('rrhh/Solicitud/detalle/{codigo}/iniciar', [SolicitudVacacionesController::class, 'iniciarVacaciones'])->name('rrhh.solicitud.vacaciones.iniciar');
+        Route::post('rrhh/Solicitud/detalle/{codigo}/revertir/{cronograma}', [SolicitudVacacionesController::class, 'revertirVacaciones'])->name('rrhh.solicitud.vacaciones.revertir');
+    });
 
 
     // ─── RUTAS DE VISTAS (catchall al final) ─────────────────────────────────
